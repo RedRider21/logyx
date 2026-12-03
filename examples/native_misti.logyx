@@ -1,0 +1,41 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Interi e float insieme (facilità d'uso, 2026-12): in un'operazione con un float
+// l'intero diventa float in automatico, come in Python e JavaScript. Vale anche per
+// le variabili che ricevono sia interi sia float, per i ritorni e per gli argomenti.
+
+record Articolo {
+    nome: string,
+    prezzo: float
+}
+
+fn media(xs: [float]) -> float {
+    tot = 0                       // parte intera, poi accumula float → è un float
+    for x in xs { tot = tot + x }
+    return tot / len(xs)
+}
+
+fn sconto(prezzo: float, percento) {
+    return prezzo - prezzo * percento / 100
+}
+
+fn maggiore_di_zero(x: float) -> float {
+    if x < 0 { return 0 }         // ritorno intero in una funzione float
+    return x
+}
+
+fn main() {
+    print(1 + 2.5)                // 3.5
+    n = 3
+    print(n * 1.5)                // 4.5
+    print(7 / 2)                  // 3   (fra interi la divisione resta intera)
+    print(7 / 2.0)                // 3.5
+    print(n < 3.5)                // true
+    print(2 ** 0.5 > 1.41)        // true
+    print(media([1, 2.5, 4]))     // 2.5
+    print(sconto(80, 25))         // 60
+    a = Articolo("penna", 2)
+    print(a.prezzo / 4)           // 0.5
+    print(maggiore_di_zero(-3.0)) // 0
+}

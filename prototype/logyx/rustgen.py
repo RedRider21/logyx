@@ -8,6 +8,8 @@ Non supporta ancora liste/mappe, route/render o codice dinamico: in quei casi
 solleva un errore chiaro. Serve a dimostrare il percorso di compilazione nativa.
 """
 
+import dataclasses
+
 from . import nodes as N
 from .errors import LogyxError
 
@@ -29,7 +31,30 @@ _EXTRA_PARAMS = {
     "assert": ("bool", "string"),
 }
 
-_MISSING = object()  # sentinella: assenza di una chiave (per salvataggio/ripristino tipi)
+_MISSING = object()
+
+
+def _unify_local(types, name, t):
+    """Tipo di un locale: se riceve sia interi sia float diventa float (promozione)."""
+    old = types.get(name)
+    if old is None:
+        types[name] = t
+    elif {old, t} == {"int", "float"}:
+        types[name] = "float"
+
+
+def _find_calls(node, fname, out):
+    """Raccoglie in `out` gli argomenti di ogni chiamata a `fname` sotto `node`."""
+    if isinstance(node, (list, tuple)):
+        for x in node:
+            _find_calls(x, fname, out)
+        return
+    if not dataclasses.is_dataclass(node) or isinstance(node, N.FunctionDef):
+        return
+    if isinstance(node, N.Call) and isinstance(node.callee, N.Identifier) and node.callee.name == fname:
+        out.append(node.args)
+    for f in dataclasses.fields(node):
+        _find_calls(getattr(node, f.name), fname, out)  # sentinella: assenza di una chiave (per salvataggio/ripristino tipi)
 
 
 def _list_inner(t):
@@ -583,6 +608,9 @@ class RustTranspiler:
         self.list_elem = {}  # nome lista -> tipo JSON dell'elemento (per to_json)
         self.map_val = {}  # nome mappa -> (tipo chiave, tipo valore) JSON (per to_json)
         self.cur_types = {n: t for n, t in pt.items() if t}  # tipi noti (param + locali)
+        # tipi finali dei locali (int e float sulla stessa variabile → float)
+        self.local_final = dict(self.cur_types)
+        self._collect_local_types(f.body, self.local_final)
         # parametri di tipo collezione: registra il "kind" (list/map) e il tipo elemento
         for n in f.params:
             t = pt.get(n)
@@ -657,7 +685,30 @@ class RustTranspiler:
                 if t is not None:
                     pt[p] = t
                     changed = True
+            # parametri ancora senza tipo: lo si ricava dagli argomenti delle chiamate
+            # (se tutte le chiamate concordano), es. `fn eco(x) { return x }` + eco("ciao")
+            for i, p in enumerate(f.params):
+                if pt.get(p) is None:
+                    t = self._call_site_type(funcs, f.name, i)
+                    if t is not None:
+                        pt[p] = t
+                        changed = True
         return changed
+
+    def _call_site_type(self, funcs, fname, i):
+        """Tipo dell'i-esimo argomento in tutte le chiamate a `fname`; None se ignoto o
+        se le chiamate non concordano."""
+        visti = set()
+        for g in funcs:
+            types = {n: t for n, t in self.param_types[g.name].items() if t}
+            self._collect_local_types(g.body, types)
+            chiamate = []
+            _find_calls(g.body, fname, chiamate)
+            for args in chiamate:
+                if i < len(args):
+                    visti.add(self._type_of(args[i], types))
+        visti.discard(None)
+        return visti.pop() if len(visti) == 1 else None
 
     @staticmethod
     def _resolve_ev(e):
@@ -864,11 +915,11 @@ class RustTranspiler:
         value_rets = [r for r in self._returns(f.body) if r.value is not None]
         if not value_rets:
             return "__void__"
-        for r in value_rets:
-            t = self._type_of(r.value, types)
-            if t is not None:
-                return t
-        return None
+        tipi = [self._type_of(r.value, types) for r in value_rets]
+        tipi = [t for t in tipi if t is not None]
+        if "float" in tipi and "int" in tipi:
+            return "float"          # ritorni interi e float misti → float
+        return tipi[0] if tipi else None
 
     def _local_types(self, f, ptypes):
         """Tipi dei parametri + tipi dedotti delle variabili locali (per l'inferenza)."""
@@ -887,12 +938,12 @@ class RustTranspiler:
                 else:
                     vt = self._type_of(s.value, types)
                     if vt:
-                        types[s.name] = vt
+                        _unify_local(types, s.name, vt)
             elif t == "Assign":
                 if isinstance(s.target, N.Identifier):
                     vt = self._type_of(s.value, types)
                     if vt:
-                        types[s.target.name] = vt
+                        _unify_local(types, s.target.name, vt)
             elif t == "Destructure":
                 vt = self._type_of(s.value, types)
                 parts = _tuple_parts(vt) if vt else None
@@ -903,7 +954,21 @@ class RustTranspiler:
                 self._collect_local_types(s.then_block, types)
                 if s.else_block:
                     self._collect_local_types(s.else_block, types)
-            elif t in ("While", "For"):
+            elif t == "While":
+                self._collect_local_types(s.body, types)
+            elif t == "For":
+                # la variabile di ciclo ha il tipo dell'elemento (serve alla promozione
+                # int → float di un accumulatore: `for x in xs { tot = tot + x }`)
+                it = s.iterable
+                if (isinstance(it, N.Call) and isinstance(it.callee, N.Identifier)
+                        and it.callee.name == "range"):
+                    elem = "int"
+                else:
+                    elem = _list_inner(self._type_of(it, types))
+                if elem is not None:
+                    types.setdefault(s.var, elem)
+                if s.index is not None:
+                    types.setdefault(s.index, "int")
                 self._collect_local_types(s.body, types)
             elif t == "Match":
                 self._collect_local_types(s.ok_block, types)
@@ -1118,6 +1183,8 @@ class RustTranspiler:
                 # ritorno di un valore funzione: lambda/nome -> Rc<dyn Fn>
                 if e is not None and _parse_fn_type(getattr(self, "cur_ret", None)) is not None:
                     return self._fn_value_arg(e, self.cur_ret)
+                if getattr(self, "cur_ret", None) == "float":
+                    return self._coerce(e, "float")   # intero restituito da una funzione float
                 return self.expr(e)
             if self.cur_fallible:
                 # `return g(…)` con g fallibile: il Result passa così com'è (errore compreso)
@@ -1250,6 +1317,9 @@ class RustTranspiler:
             # marca il nome come locale in scope (anche se il tipo è ignoto)
             self.cur_types.setdefault(s.name, None)
             # valore da una variabile: si copia (altrimenti la sorgente verrebbe "mossa")
+            if getattr(self, "local_final", {}).get(s.name) == "float":
+                self.cur_types[s.name] = "float"      # variabile che riceve anche float
+                return pad + f"{kw} {s.name} = {self._coerce(s.value, 'float')};"
             return pad + f"{kw} {s.name} = {self._arg(s.value)};"
         if t == "Destructure":
             # destructuring di tupla: let (a, b) = valore;
@@ -1301,7 +1371,11 @@ class RustTranspiler:
             if vt:
                 self.cur_types[name] = vt
             self.cur_types.setdefault(name, None)
-            val = self._arg(s.value)  # da variabile: copia, non "muove" la sorgente
+            if getattr(self, "local_final", {}).get(name) == "float":
+                self.cur_types[name] = "float"         # variabile che riceve anche float
+                val = self._coerce(s.value, "float")
+            else:
+                val = self._arg(s.value)  # da variabile: copia, non "muove" la sorgente
             if name in declared:
                 return pad + f"{name} = {val};"
             declared.add(name)
@@ -1346,7 +1420,7 @@ class RustTranspiler:
         elif isinstance(it, N.Identifier):
             elem = self.list_elem.get(it.name)
         elif type(it).__name__ == "ListLit" and it.elements:
-            elem = self._json_type_of(it.elements[0])
+            elem = self._elems_type(it.elements)
         else:
             elem = None
         if elem is None:
@@ -1472,7 +1546,7 @@ class RustTranspiler:
             return t
         if type(e).__name__ == "ListLit":
             if e.elements:
-                elem = self._json_type_of(e.elements[0])
+                elem = self._elems_type(e.elements)
                 if elem:
                     return f"list<{elem}>"
             return None
@@ -1506,7 +1580,7 @@ class RustTranspiler:
     def _track_list_elem(self, name, value):
         """Se value è una lista/mappa letterale non vuota, ricorda i tipi dei suoi elementi."""
         if type(value).__name__ in ("ListLit", "SetLit") and value.elements:
-            el = self._json_type_of(value.elements[0])
+            el = self._elems_type(value.elements)
             if el:
                 self.list_elem[name] = el
         elif type(value).__name__ == "Comprehension":
@@ -1578,8 +1652,24 @@ class RustTranspiler:
         fields = self.records[name]
         if len(args) != len(fields):
             raise LogyxError(f"il record '{name}' ha {len(fields)} campi, forniti {len(args)}")
-        parts = ", ".join(f"{fn}: {self._arg(a)}" for (fn, _), a in zip(fields, args))
+        # campo float con un intero → float (promozione automatica)
+        parts = ", ".join(f"{fn}: {self._coerce(a, ft)}" for (fn, ft), a in zip(fields, args))
         return f"{name} {{ {parts} }}"
+
+    def _coerce(self, e, expected):
+        """Come `_arg`, ma un intero dove si attende un float diventa float (promozione)."""
+        if expected == "float" and self._type_of(e, getattr(self, "cur_types", {})) == "int":
+            return f"(({self.expr(e)}) as f64)"
+        return self._arg(e)
+
+    def _elems_type(self, els):
+        """Tipo degli elementi di un letterale: quello del primo, float se int e float misti."""
+        if not els:
+            return None
+        first = self._json_type_of(els[0])
+        if first == "int" and any(self._json_type_of(x) == "float" for x in els):
+            return "float"
+        return first
 
     def _arg(self, a):
         # Una variabile passata a una funzione la "muove"; cloniamo per riusabilità.
@@ -1853,7 +1943,7 @@ class RustTranspiler:
         if isinstance(iterable, N.Identifier):
             elem = getattr(self, "list_elem", {}).get(iterable.name)
         elif type(iterable).__name__ in ("ListLit", "SetLit") and iterable.elements:
-            elem = self._json_type_of(iterable.elements[0])
+            elem = self._elems_type(iterable.elements)
         return f"({self.expr(iterable)}).iter().cloned()", elem
 
     def expr(self, e):
@@ -1886,13 +1976,16 @@ class RustTranspiler:
             return f"({sym}({self.expr(e.operand)}))"
         if t == "Binary":
             if e.op == "**":
-                # esponente: float → powf, interi → pow(exp as u32)
+                # esponente: se uno dei due è float → powf, interi → potenza verificata
                 lt = self._type_of(e.left, self.cur_types)
-                if lt == "float":
+                if lt == "float" or self._type_of(e.right, self.cur_types) == "float":
                     return f"(({self.expr(e.left)}) as f64).powf(({self.expr(e.right)}) as f64)"
                 return f"__lx_pow({self.expr(e.left)}, {self.expr(e.right)})"
             if e.op == "+" and (self._is_string_expr(e.left) or self._is_string_expr(e.right)):
                 return f'format!("{{}}{{}}", {self.expr(e.left)}, {self.expr(e.right)})'
+            # int e float misti (anche nei confronti): l'intero diventa float
+            if {self._type_of(e.left, self.cur_types), self._type_of(e.right, self.cur_types)} == {"int", "float"}:
+                return f"({self._coerce(e.left, 'float')} {e.op} {self._coerce(e.right, 'float')})"
             return f"({self.expr(e.left)} {e.op} {self.expr(e.right)})"
         if t == "Logical":
             return f"({self.expr(e.left)} {'&&' if e.op == 'and' else '||'} {self.expr(e.right)})"
@@ -1902,7 +1995,10 @@ class RustTranspiler:
                     "il transpiler v0 non deduce il tipo di una lista vuota; "
                     "usa una lista con almeno un elemento"
                 )
-            return "vec![" + ", ".join(self._arg(x) for x in e.elements) + "]"  # da variabile: copia
+            # da variabile: copia; con un float nella lista gli interi diventano float
+            if self._elems_type(e.elements) == "float":
+                return "vec![" + ", ".join(self._coerce(x, "float") for x in e.elements) + "]"
+            return "vec![" + ", ".join(self._arg(x) for x in e.elements) + "]"
         if t == "SetLit":
             if not e.elements:
                 raise LogyxError(
@@ -2314,7 +2410,7 @@ class RustTranspiler:
                             if expected and _parse_fn_type(expected) is not None:
                                 parts.append(self._fn_value_arg(e.args[i], expected))
                             else:
-                                parts.append(self._arg(e.args[i]))
+                                parts.append(self._coerce(e.args[i], expected))
                         rest = ", ".join(self._arg(a) for a in e.args[fixed:])
                         parts.append(f"vec![{rest}]")
                         return f"{e.callee.name}({', '.join(parts)})"
@@ -2332,7 +2428,7 @@ class RustTranspiler:
                         if expected and _parse_fn_type(expected) is not None:
                             parts.append(self._fn_value_arg(arg, expected))
                         else:
-                            parts.append(self._arg(arg))
+                            parts.append(self._coerce(arg, expected))
                     return f"{e.callee.name}({', '.join(parts)})"
             args = ", ".join(self._arg(a) for a in e.args)
             return f"{self.expr(e.callee)}({args})"

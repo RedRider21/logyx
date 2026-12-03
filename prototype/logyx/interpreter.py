@@ -281,6 +281,15 @@ _FLOAT_RE = _re.compile(r"[+-]?([0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][
                         r"|inf|infinity|nan)", _re.IGNORECASE)
 
 
+def _promuovi(v, tipo):
+    """Promozione automatica: un intero dove è dichiarato `float` diventa float."""
+    if tipo == "float" and _is_int(v):
+        return float(v)
+    if isinstance(tipo, str) and tipo.startswith("[") and tipo[1:-1] == "float" and isinstance(v, list):
+        return [float(x) if _is_int(x) else x for x in v]
+    return v
+
+
 _NIENTE = object()  # argomento facoltativo non passato (es. min/max con una sola lista)
 
 
@@ -1044,7 +1053,11 @@ class Interpreter:
         return env.get(n.name)
 
     def ex_ListLit(self, n, env):
-        return [self.eval(e, env) for e in n.elements]
+        xs = [self.eval(e, env) for e in n.elements]
+        # interi e float misti → tutti float (come nel compilato)
+        if any(isinstance(x, float) for x in xs) and any(_is_int(x) for x in xs):
+            xs = [float(x) if _is_int(x) else x for x in xs]
+        return xs
 
     def ex_TupleLit(self, n, env):
         return tuple(self.eval(e, env) for e in n.elements)
@@ -1245,7 +1258,9 @@ class Interpreter:
             raise LogyxError(
                 f"il record '{name}' ha {len(fields)} campi, forniti {len(args)}"
             )
-        return RecordValue(name, {fname: val for (fname, _), val in zip(fields, args)})
+        # campo float con un intero → float (promozione automatica, come nel compilato)
+        return RecordValue(name, {fname: _promuovi(val, ftype)
+                                  for (fname, ftype), val in zip(fields, args)})
 
     def ex_Lambda(self, n, env):
         # una lambda è un valore chiamabile che valuta il corpo nell'ambiente catturato
@@ -1299,14 +1314,16 @@ class Interpreter:
                         f"la funzione '{callee.decl.name}' attende {attesi} "
                         f"argomenti, ricevuti {len(args)}"
                     )
+                ptypes = callee.decl.param_types or [None] * len(params)
                 for i, name in enumerate(params):
                     # argomento fornito, oppure valore di default (valutato ora)
                     value = args[i] if i < len(args) else self.eval(defaults[i], env)
-                    env.define(name, value)
+                    # parametro float con un intero → float (come nel compilato)
+                    env.define(name, _promuovi(value, ptypes[i]))
             try:
                 self._exec_all(callee.decl.body, env)
             except _Return as r:
-                return r.value
+                return _promuovi(r.value, callee.decl.ret_type)
             return None
         if callable(callee):
             return callee(*args)

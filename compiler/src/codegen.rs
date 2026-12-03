@@ -426,6 +426,140 @@ fn stringish(e: &Expr) -> bool {
     }
 }
 
+/// Raccoglie gli argomenti di ogni chiamata a `fname` nelle istruzioni (funzioni annidate escluse).
+fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<&'a [Expr]>) {
+    for s in stmts {
+        match s {
+            Stmt::Decl { value, .. } | Stmt::Destructure { value, .. } => calls_in_expr(value, fname, out),
+            Stmt::Assign { target, value } => {
+                calls_in_expr(target, fname, out);
+                calls_in_expr(value, fname, out);
+            }
+            Stmt::Expr(e) | Stmt::Fail(e) | Stmt::Respond(e) => calls_in_expr(e, fname, out),
+            Stmt::Return(v) => {
+                if let Some(e) = v {
+                    calls_in_expr(e, fname, out);
+                }
+            }
+            Stmt::If { cond, then_block, else_block } => {
+                calls_in_expr(cond, fname, out);
+                calls_in_stmts(then_block, fname, out);
+                if let Some(b) = else_block {
+                    calls_in_stmts(b, fname, out);
+                }
+            }
+            Stmt::While { cond, body } => {
+                calls_in_expr(cond, fname, out);
+                calls_in_stmts(body, fname, out);
+            }
+            Stmt::For { iterable, body, .. } => {
+                calls_in_expr(iterable, fname, out);
+                calls_in_stmts(body, fname, out);
+            }
+            Stmt::Match { subject, ok_block, err_block, .. } => {
+                calls_in_expr(subject, fname, out);
+                calls_in_stmts(ok_block, fname, out);
+                calls_in_stmts(err_block, fname, out);
+            }
+            Stmt::MatchValue { subject, cases, else_block } => {
+                calls_in_expr(subject, fname, out);
+                for (p, b) in cases {
+                    calls_in_expr(p, fname, out);
+                    calls_in_stmts(b, fname, out);
+                }
+                if let Some(b) = else_block {
+                    calls_in_stmts(b, fname, out);
+                }
+            }
+            Stmt::MatchEnum { subject, cases, else_block } => {
+                calls_in_expr(subject, fname, out);
+                for c in cases {
+                    calls_in_stmts(&c.block, fname, out);
+                }
+                if let Some(b) = else_block {
+                    calls_in_stmts(b, fname, out);
+                }
+            }
+            Stmt::Break | Stmt::Continue | Stmt::Func(_) | Stmt::Render { .. } => {}
+        }
+    }
+}
+
+fn calls_in_expr<'a>(e: &'a Expr, fname: &str, out: &mut Vec<&'a [Expr]>) {
+    match e {
+        Expr::Call { callee, args } => {
+            if matches!(&**callee, Expr::Ident(n) if n == fname) {
+                out.push(args);
+            }
+            calls_in_expr(callee, fname, out);
+            for a in args {
+                calls_in_expr(a, fname, out);
+            }
+        }
+        Expr::Unary { operand, .. } => calls_in_expr(operand, fname, out),
+        Expr::Binary { left, right, .. } | Expr::Logical { left, right, .. } => {
+            calls_in_expr(left, fname, out);
+            calls_in_expr(right, fname, out);
+        }
+        Expr::Index { target, index } => {
+            calls_in_expr(target, fname, out);
+            calls_in_expr(index, fname, out);
+        }
+        Expr::Field { target, .. } => calls_in_expr(target, fname, out),
+        Expr::List(xs) | Expr::Set(xs) | Expr::Tuple(xs) => {
+            for x in xs {
+                calls_in_expr(x, fname, out);
+            }
+        }
+        Expr::Map(ps) => {
+            for (k, v) in ps {
+                calls_in_expr(k, fname, out);
+                calls_in_expr(v, fname, out);
+            }
+        }
+        Expr::Comprehension { expr, iterable, cond, .. } => {
+            calls_in_expr(expr, fname, out);
+            calls_in_expr(iterable, fname, out);
+            if let Some(c) = cond {
+                calls_in_expr(c, fname, out);
+            }
+        }
+        Expr::Ternary { cond, then, els } => {
+            calls_in_expr(cond, fname, out);
+            calls_in_expr(then, fname, out);
+            calls_in_expr(els, fname, out);
+        }
+        Expr::In { item, coll } => {
+            calls_in_expr(item, fname, out);
+            calls_in_expr(coll, fname, out);
+        }
+        Expr::Try(inner) => calls_in_expr(inner, fname, out),
+        Expr::Lambda { body, .. } => calls_in_expr(body, fname, out),
+        Expr::Str(parts) => {
+            for p in parts {
+                if let StrPart::Expr(x) = p {
+                    calls_in_expr(x, fname, out);
+                }
+            }
+        }
+        Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Nil | Expr::Ident(_) => {}
+    }
+}
+
+/// Registra il tipo di un locale: se riceve sia interi sia float diventa float
+/// (promozione automatica, come in Python/JavaScript).
+fn unify_local(types: &mut HashMap<String, Option<String>>, name: &str, t: String) {
+    match types.get(name).cloned().flatten() {
+        Some(old) if (old == "int" && t == "float") || (old == "float" && t == "int") => {
+            types.insert(name.to_string(), Some("float".to_string()));
+        }
+        Some(_) => {}
+        None => {
+            types.insert(name.to_string(), Some(t));
+        }
+    }
+}
+
 fn value_kind(e: &Expr) -> Option<&'static str> {
     match e {
         Expr::List(_) => Some("list"),
@@ -472,6 +606,8 @@ pub struct Codegen {
     tmp: usize,
     cur_fallible: bool,
     cur_ret: Option<String>,
+    /// tipi finali dei locali della funzione corrente (int e float misti → float)
+    local_final: HashMap<String, Option<String>>,
     kinds: HashMap<String, String>,
     cur_types: HashMap<String, Option<String>>,
     // Per le variabili lista: tipo JSON dell'elemento (per `to_json`), es. "int" o "Persona".
@@ -508,6 +644,7 @@ impl Codegen {
             tmp: 0,
             cur_fallible: false,
             cur_ret: None,
+            local_final: HashMap::new(),
             kinds: HashMap::new(),
             cur_types: HashMap::new(),
             list_elem: HashMap::new(),
@@ -981,8 +1118,42 @@ impl Codegen {
                     }
                 }
             }
+            // parametri ancora senza tipo: lo si ricava dagli argomenti delle chiamate
+            // (se tutte le chiamate concordano), es. `fn eco(x) { return x }` + eco("ciao")
+            for (i, p) in f.params.iter().enumerate() {
+                if self.ptype[&f.name].get(&p.name).map_or(true, |o| o.is_none()) {
+                    if let Some(t) = self.call_site_type(funcs, &f.name, i) {
+                        *self.ptype.get_mut(&f.name).unwrap().get_mut(&p.name).unwrap() = Some(t);
+                        changed = true;
+                    }
+                }
+            }
         }
         changed
+    }
+
+    /// Tipo dell'i-esimo argomento in tutte le chiamate a `fname`; None se ignoto o se
+    /// le chiamate non concordano.
+    fn call_site_type(&self, funcs: &[Function], fname: &str, i: usize) -> Option<String> {
+        let mut visti: HashSet<String> = HashSet::new();
+        for g in funcs {
+            let mut types = self.ptype[&g.name].clone();
+            self.collect_local_types(&g.body, &mut types);
+            let mut chiamate: Vec<&[Expr]> = Vec::new();
+            calls_in_stmts(&g.body, fname, &mut chiamate);
+            for args in chiamate {
+                if let Some(a) = args.get(i) {
+                    if let Some(t) = self.type_of(a, &types) {
+                        visti.insert(t);
+                    }
+                }
+            }
+        }
+        if visti.len() == 1 {
+            visti.into_iter().next()
+        } else {
+            None
+        }
     }
 
     fn infer_returns_once(&mut self, funcs: &[Function]) -> bool {
@@ -1008,12 +1179,23 @@ impl Codegen {
         if values.is_empty() {
             return Some("__void__".into());
         }
+        let mut first: Option<String> = None;
+        let mut has_float = false;
+        let mut has_int = false;
         for v in values {
             if let Some(t) = self.type_of(v, &types) {
-                return Some(t);
+                has_float |= t == "float";
+                has_int |= t == "int";
+                if first.is_none() {
+                    first = Some(t);
+                }
             }
         }
-        None
+        // ritorni interi e float misti → la funzione restituisce float
+        if has_float && has_int {
+            return Some("float".into());
+        }
+        first
     }
 
     fn collect_local_types(&self, stmts: &[Stmt], types: &mut HashMap<String, Option<String>>) {
@@ -1024,12 +1206,12 @@ impl Codegen {
                     if let Some(t) = ty {
                         types.insert(name.clone(), Some(t.clone()));
                     } else if let Some(vt) = self.type_of(value, types) {
-                        types.insert(name.clone(), Some(vt));
+                        unify_local(types, name, vt);
                     }
                 }
                 Stmt::Assign { target: Expr::Ident(n), value } => {
                     if let Some(vt) = self.type_of(value, types) {
-                        types.insert(n.clone(), Some(vt));
+                        unify_local(types, n, vt);
                     }
                 }
                 Stmt::Destructure { names, value } => {
@@ -1045,7 +1227,26 @@ impl Codegen {
                         self.collect_local_types(eb, types);
                     }
                 }
-                Stmt::While { body, .. } | Stmt::For { body, .. } => {
+                Stmt::While { body, .. } => self.collect_local_types(body, types),
+                Stmt::For { var, iterable, body, index } => {
+                    // la variabile di ciclo ha il tipo dell'elemento (serve alla promozione
+                    // int → float di un accumulatore: `for x in xs { tot = tot + x }`)
+                    let elem = match iterable {
+                        Expr::Call { callee, .. } if matches!(&**callee, Expr::Ident(n) if n == "range") => {
+                            Some("int".to_string())
+                        }
+                        _ => self
+                            .type_of(iterable, types)
+                            .as_deref()
+                            .and_then(list_inner)
+                            .map(|t| t.to_string()),
+                    };
+                    if let Some(t) = elem {
+                        types.entry(var.clone()).or_insert(Some(t));
+                    }
+                    if let Some(i) = index {
+                        types.entry(i.clone()).or_insert(Some("int".to_string()));
+                    }
                     self.collect_local_types(body, types)
                 }
                 Stmt::Match { ok_block, err_block, .. } => {
@@ -1668,6 +1869,9 @@ impl Codegen {
         self.list_elem.clear();
         self.map_val.clear();
         self.cur_types = pt.clone();
+        let mut lf = pt.clone();
+        self.collect_local_types(&f.body, &mut lf);
+        self.local_final = lf;
         // parametri di tipo collezione: registra il "kind" (list/map) e il tipo elemento,
         // così indicizzazione, len, has e for funzionano come sui locali
         for p in &f.params {
@@ -1865,7 +2069,7 @@ impl Codegen {
         }
         let elem = match e {
             Expr::Ident(n) => self.list_elem.get(n).cloned(),
-            Expr::List(els) => els.first().and_then(|x| self.json_type_of(x)),
+            Expr::List(els) => self.elems_type(els),
             _ => None,
         };
         let it = self.expr(e)?;
@@ -1911,6 +2115,8 @@ impl Codegen {
                             let rt = rt.clone();
                             s.fn_value_arg(e, &rt)
                         }
+                        // intero restituito da una funzione float → promozione
+                        Some(rt) if rt == "float" => s.coerce(e, "float"),
                         _ => s.expr(e),
                     }
                 };
@@ -2107,6 +2313,11 @@ impl Codegen {
                 // marca il nome come locale in scope (anche se il tipo è ignoto): così un
                 // globale omonimo non viene scambiato per il locale (vedi expr Ident)
                 self.cur_types.entry(name.clone()).or_insert(None);
+                // variabile che riceve anche float → l'intero diventa float
+                if self.local_final.get(name).cloned().flatten().as_deref() == Some("float") {
+                    self.cur_types.insert(name.clone(), Some("float".to_string()));
+                    return Ok(format!("{pad}{kw} {name} = {};", self.coerce(value, "float")?));
+                }
                 // valore da una variabile: si copia (altrimenti la sorgente verrebbe "mossa")
                 Ok(format!("{pad}{kw} {name} = {};", self.arg(value)?))
             }
@@ -2187,8 +2398,14 @@ impl Codegen {
                     self.cur_types.insert(name.clone(), Some(vt));
                 }
                 self.cur_types.entry(name.clone()).or_insert(None);
-                // valore da una variabile: si copia (altrimenti la sorgente verrebbe "mossa")
-                let val = self.arg(value)?;
+                // variabile che riceve anche float → l'intero diventa float
+                let val = if self.local_final.get(&name).cloned().flatten().as_deref() == Some("float") {
+                    self.cur_types.insert(name.clone(), Some("float".to_string()));
+                    self.coerce(value, "float")?
+                } else {
+                    // valore da una variabile: si copia (altrimenti la sorgente verrebbe "mossa")
+                    self.arg(value)?
+                };
                 if declared.contains(&name) {
                     Ok(format!("{pad}{name} = {val};"))
                 } else {
@@ -2260,7 +2477,7 @@ impl Codegen {
                 self.map_val.get(n).map(|(k, _)| k.clone())
             }
             Expr::Ident(n) => self.list_elem.get(n).cloned(),
-            Expr::List(els) => els.first().and_then(|e| self.json_type_of(e)),
+            Expr::List(els) => self.elems_type(els),
             _ => None,
         }
         // altrimenti dal tipo dell'espressione iterata (es. campo di record `[string]`)
@@ -2326,7 +2543,7 @@ impl Codegen {
         }
         let elem = match iterable {
             Expr::Ident(n) => self.list_elem.get(n).cloned(),
-            Expr::List(els) | Expr::Set(els) => els.first().and_then(|e| self.json_type_of(e)),
+            Expr::List(els) | Expr::Set(els) => self.elems_type(els),
             _ => None,
         };
         Ok((format!("({}).iter().cloned()", self.expr(iterable)?), elem))
@@ -2440,6 +2657,17 @@ impl Codegen {
             }
             other => Ok(format!("println!(\"{{}}\", {});", self.show(other)?)),
         }
+    }
+
+    /// Espressione convertita al tipo atteso quando serve: un intero dove si attende un
+    /// float diventa float (promozione automatica). Altrimenti come `arg` (copia le variabili).
+    fn coerce(&mut self, e: &Expr, expected: &str) -> R<String> {
+        if expected == "float"
+            && self.type_of(e, &self.cur_types.clone()).as_deref() == Some("int")
+        {
+            return Ok(format!("(({}) as f64)", self.expr(e)?));
+        }
+        self.arg(e)
     }
 
     /// Valore come testo: gli scalari vanno diretti in `{}`, il resto (liste, mappe,
@@ -2564,14 +2792,23 @@ impl Codegen {
         }
     }
 
+    /// Tipo degli elementi di un letterale di collezione: quello del primo, ma se
+    /// interi e float sono misti è float (promozione automatica).
+    fn elems_type(&self, els: &[Expr]) -> Option<String> {
+        let first = self.json_type_of(els.first()?)?;
+        if first == "int" && els.iter().any(|x| self.json_type_of(x).as_deref() == Some("float")) {
+            return Some("float".into());
+        }
+        Some(first)
+    }
+
     fn json_type_of(&self, e: &Expr) -> Option<String> {
         if let Some(t) = self.type_of(e, &self.cur_types) {
             return Some(t);
         }
         match e {
             Expr::List(els) => {
-                let first = els.first()?;
-                let elem = self.json_type_of(first)?;
+                let elem = self.elems_type(els)?;
                 Some(format!("list<{}>", elem))
             }
             Expr::Map(ps) => {
@@ -2596,10 +2833,8 @@ impl Codegen {
         match value {
             // liste e insiemi: ricorda il tipo dell'elemento (per `in`, `for`, to_json…)
             Expr::List(els) | Expr::Set(els) => {
-                if let Some(first) = els.first() {
-                    if let Some(el) = self.json_type_of(first) {
-                        self.list_elem.insert(name.to_string(), el);
-                    }
+                if let Some(el) = self.elems_type(els) {
+                    self.list_elem.insert(name.to_string(), el);
                 }
             }
             Expr::Map(ps) => {
@@ -3051,8 +3286,13 @@ impl Codegen {
             }
             Expr::Binary { op, left, right } => {
                 if *op == BinOp::Pow {
-                    // esponente: float → powf, interi → pow(exp as u32)
-                    let lt = self.type_of(left, &self.cur_types.clone());
+                    // esponente: se uno dei due è float → powf, interi → potenza verificata
+                    let ct = self.cur_types.clone();
+                    let lt = if self.type_of(right, &ct).as_deref() == Some("float") {
+                        Some("float".to_string())
+                    } else {
+                        self.type_of(left, &ct)
+                    };
                     return Ok(if lt.as_deref() == Some("float") {
                         format!("(({}) as f64).powf(({}) as f64)", self.expr(left)?, self.expr(right)?)
                     } else {
@@ -3066,12 +3306,17 @@ impl Codegen {
                         self.expr(right)?
                     ))
                 } else {
-                    Ok(format!(
-                        "({} {} {})",
-                        self.expr(left)?,
-                        binop_sym(op),
-                        self.expr(right)?
-                    ))
+                    // int e float misti (anche nei confronti): l'intero diventa float
+                    let ct = self.cur_types.clone();
+                    let (lt, rt) = (self.type_of(left, &ct), self.type_of(right, &ct));
+                    let misti = matches!((lt.as_deref(), rt.as_deref()),
+                        (Some("int"), Some("float")) | (Some("float"), Some("int")));
+                    let (l, r) = if misti {
+                        (self.coerce(left, "float")?, self.coerce(right, "float")?)
+                    } else {
+                        (self.expr(left)?, self.expr(right)?)
+                    };
+                    Ok(format!("({} {} {})", l, binop_sym(op), r))
                 }
             }
             Expr::Logical { op, left, right } => Ok(format!(
@@ -3086,9 +3331,12 @@ impl Codegen {
                         "il backend non deduce il tipo di una lista vuota; usa almeno un elemento",
                     ));
                 }
+                let ct = self.cur_types.clone();
+                let any_float = els.iter().any(|x| self.type_of(x, &ct).as_deref() == Some("float"));
                 let mut parts = Vec::new();
                 for x in els {
-                    parts.push(self.arg(x)?); // da variabile: copia, non "muove"
+                    // da variabile: copia, non "muove"; con un float nella lista gli interi diventano float
+                    parts.push(if any_float { self.coerce(x, "float")? } else { self.arg(x)? });
                 }
                 Ok(format!("vec![{}]", parts.join(", ")))
             }
@@ -3879,8 +4127,8 @@ impl Codegen {
                             )));
                         }
                         let mut parts = Vec::new();
-                        for ((fname, _), arg) in fields.iter().zip(args.iter()) {
-                            parts.push(format!("{}: {}", fname, self.arg(arg)?));
+                        for ((fname, ftype), arg) in fields.iter().zip(args.iter()) {
+                            parts.push(format!("{}: {}", fname, self.coerce(arg, ftype)?));
                         }
                         return Ok(format!("{} {{ {} }}", name, parts.join(", ")));
                     }
@@ -3919,7 +4167,8 @@ impl Codegen {
                                     Some(et) if parse_fn_type(et).is_some() => {
                                         a.push(self.fn_value_arg(arg, et)?)
                                     }
-                                    _ => a.push(self.arg(arg)?),
+                                    Some(et) => a.push(self.coerce(arg, et)?),
+                                _ => a.push(self.arg(arg)?),
                                 }
                             }
                             let mut rest = Vec::new();
@@ -3948,6 +4197,7 @@ impl Codegen {
                                 Some(et) if parse_fn_type(et).is_some() => {
                                     a.push(self.fn_value_arg(arg, et)?)
                                 }
+                                Some(et) => a.push(self.coerce(arg, et)?),
                                 _ => a.push(self.arg(arg)?),
                             }
                         }
