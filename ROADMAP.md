@@ -1,6 +1,6 @@
 # Logyx — Roadmap e gap-analysis
 
-- **Autore:** Daniele Deplano (RedRider21) · **Licenza:** AGPL-3.0 · **Aggiornato:** 2026-10-02
+- **Autore:** Daniele Deplano (RedRider21) · **Licenza:** AGPL-3.0 · **Aggiornato:** 2026-12-04
 
 Elenco ragionato di ciò che manca a Logyx per diventare un linguaggio "completo", nello spirito del
 confronto con PHP e JavaScript. È una mappa delle priorità, non una promessa di avere tutto subito.
@@ -92,31 +92,85 @@ Oggi esistono solo come abbozzi nel vecchio motore Python; **non** ancora nel co
 ## Scelte di design da valutare (non "buchi": decisioni di paradigma)
 
 Elementi che **alcuni** linguaggi famosi hanno e Logyx no — ma che sono scelte di stile, non lacune del
-nucleo. Da decidere se e quando adottarli (dopo il nucleo e, in parte, dopo il self-hosting).
+nucleo. **Aggiornamento 2026-12-03:** metodi/interfacce, generici e concorrenza sono **decisi** ed entrano
+nel "Piano verso un linguaggio di primo piano" (sotto); restano da decidere argomenti con nome e spread.
 
 | Elemento | Note / direzione possibile |
 | --- | --- |
-| **OOP classica**: classi, ereditarietà, **metodi** `x.metodo()`, interfacce | Oggi Logyx è **funzionale + record/enum** (stile Rust/Go). Possibile: aggiungere i **metodi** sui record (sintassi `x.metodo()`), e/o un sistema a **trait/interfacce** invece dell'ereditarietà. |
-| **Generici / polimorfismo parametrico** (`fn<T>`) | Utile per contenitori e librerie riusabili; impatta forte l'inferenza dei tipi. Tipicamente roba da v1+. |
-| **Concorrenza**: thread, `async`/`await`, canali | Grande capitolo; eredita molto da Rust. Da valutare dopo il self-hosting. |
+| **OOP classica**: classi, ereditarietà, **metodi** `x.metodo()`, interfacce | **Deciso**: **metodi** sui record (`x.metodo()`) + **interfacce/trait** al posto dell'ereditarietà (stile Go/Rust). Piano, punto 2. |
+| **Generici / polimorfismo parametrico** (`fn<T>`) | **Deciso**: contenitori e librerie riusabili. Piano, punto 4. |
+| **Concorrenza**: thread, `async`/`await`, canali | **Deciso**: `spawn` + canali (o `async`), senza data race. Piano, punto 3. |
 | **Argomenti con nome** al call-site (`f(x=1)`) e **spread** `*args` in chiamata | Comodità ergonomiche, non essenziali al nucleo. |
+
+## Piano verso un linguaggio di primo piano (metro di misura: Go)
+
+**Obiettivo** (2026-12-03): portare Logyx fra i linguaggi migliori e più usati. Il metro di paragone è
+**Go**, il riferimento per linguaggio compilato, semplice e da server; per la parte "un solo linguaggio
+per client e server" il concorrente diretto è **TypeScript**. Per ogni area in cui oggi Logyx non è
+concorrenziale l'obiettivo è **eguagliare o superare Go**, con una misura concreta che dica quando ci
+siamo. **Priorità: prima le funzionalità**; la velocità di compilazione viene per ultima.
+
+### Dove Logyx è già avanti (da mantenere)
+
+| Area | Go | Logyx |
+| --- | --- | --- |
+| Errori | `if err != nil { return err }` ripetuto ovunque | `T \| error` + `?` + `match ok/err` (compatto, come Rust) |
+| Tipi somma | assenti (solo costanti `iota`) | `enum` con dati + `match` con binding |
+| `nil` | puntatore `nil` → crash a runtime | nessun `nil` nel compilato |
+| Espressività | niente ternario, niente comprehension | ternario, comprehension, inferenza dei parametri |
+| Un sorgente client+server | WebAssembly pesante (o TinyGo), nessuna isola client | isole → JavaScript, funzioni → WebAssembly, route sul server |
+| Interpretato **o** compilato | solo compilato (`go run` compila) | interprete + compilatore, stesso risultato verificato |
+| Aritmetica | overflow intero silenzioso (wrap) | interi verificati: overflow = errore esplicito |
+
+### Dove Go è avanti: obiettivi e misure
+
+| # | Area | Go oggi | Logyx oggi | Obiettivo Logyx | Misura del traguardo |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **Errori leggibili** | messaggi chiari del compilatore | a volte trapelano errori di `rustc` | **mai** un errore di Rust: ogni errore è di Logyx, con file:riga:colonna | test: nessun output `rustc`/`error[E…]` su una batteria di programmi sbagliati |
+| 2 | **Metodi e interfacce** | metodi su tipi + interfacce implicite | assenti | metodi sui record (`p.area()`) + interfacce/trait | esempi in suite nei tre backend |
+| 3 | **Concorrenza** | goroutine + canali, nel cuore | assente | `spawn` + canali (o `async`), sicuri per costruzione (niente data race, come Rust) | server che gestisce N richieste in parallelo; test di carico |
+| 4 | **Generici** | dal 2022 (1.18) | assenti | `fn primo<T>(xs: [T]) -> T`, contenitori generici | libreria standard scritta con i generici |
+| 5 | **Prestazioni a runtime** | ottime (GC efficiente) | il nativo copia molto (liste e stringhe per valore) | passaggio per riferimento dove possibile: **pari o meglio di Go** | benchmark pubblicati contro Go (fib, ordinamenti, stringhe, JSON, HTTP) |
+| 6 | **Libreria standard** | HTTP client/server + TLS, crypto, codifiche, tempo, file | nucleo completo, ma piccola | HTTP client (`http_get`…), TLS, crypto (hash, HMAC, cifratura), tempo, file/cartelle | elenco funzioni allineato alla stdlib di Go per le aree web/server |
+| 7 | **Strumenti** | `go fmt`, `go test`, `go vet`, LSP, debugger, profiler | solo il compilatore | `logyx fmt`, `logyx test`, `logyx check`, LSP per VS Code, poi debugger | si scrive e prova Logyx in un editor con completamento ed errori in linea |
+| 8 | **Pacchetti** | `go get`, moduli versionati | `import` di file locali + crate Rust | gestore di pacchetti con versioni e registro | installare una libreria di terzi con un comando |
+| 9 | **Stabilità e documentazione** | promessa di compatibilità Go 1 (2012) | versione 0 | specifica del linguaggio + promessa di compatibilità dalla 1.0, tutorial, esempi | specifica pubblicata; nessuna rottura fra versioni minori |
+| 10 | **Indipendenza dalla toolchain** | un solo strumento (~250 MB) | servono Python e Rust (~1 GB) | self-hosting + backend proprio: **solo Logyx** | `logyx` compila sé stesso senza Python né Rust installati |
+| 11 | **Velocità di compilazione** *(ultima per scelta)* | rapidissima | lenta (passa da `rustc`) | arriva col backend proprio | tempo di build confrontato con `go build` |
+
+### Il percorso per togliere Rust (e Python)
+
+Python e Rust sono **impalcature temporanee** (vedi `DESIGN.md`). Si tolgono in due passi:
+
+1. **Compilatore scritto in Logyx** (in corso: lexer ✅ e parser ✅ in `selfhost/`, poi inferenza e
+   generazione). Python sparisce; il compilatore Logyx genera ancora Rust e usa `rustc`.
+2. **Backend proprio**: il compilatore Logyx produce direttamente WebAssembly (il passo più semplice) e
+   codice macchina x86-64/ARM. Rust sparisce. I test a specchio di oggi (`conformance`, `limiti`,
+   `riferimento`, `selfhost_*`) diventano il collaudo del backend nuovo.
+
+Alla fine restano **due esecutori scritti in Logyx**: il compilatore (produzione) e l'interprete (esecuzione
+immediata, script, REPL, riferimento dei test).
 
 ## Ordine consigliato (le prossime tappe)
 
-1. **Nucleo "da ogni linguaggio" (Piano 1): COMPLETO ✅** — variabili/costanti globali ✅, operatore
-   ternario ✅, `in` come operatore ✅, esponente `**` ✅, bitwise ✅, indicizzazione stringhe ✅,
-   libreria matematica ✅, tipo `set` ✅, comprehension ✅. Prossimo grande passo → **self-hosting**.
-2. **Libreria matematica** (Piano 2): `sin`/`cos`/`log`/`exp`, costanti ✅.
-3. **Self-hosting** (in corso): **Fase 1 ✅** lexer di Logyx scritto in Logyx (`selfhost/lexer.logyx`) +
-   test a specchio contro `logyxc tokens` (`tests/selfhost_lexer.sh`, 87/87, interprete e nativo).
-   **Fase 2 ✅** parser in Logyx (`selfhost/parser.logyx`) a specchio con `logyxc parse`
-   (`tests/selfhost_parser.sh`, 87/87). **Prossimo:** inferenza dei tipi, poi backend. Esito finale:
-   **compilatore + interprete scritti in Logyx** (il primo per la produzione, il secondo per esecuzione
-   immediata/REPL/riferimento dei test).
-4. **Audit di tutti i comandi** (errori e completezza della dotazione) — richiesto 2026-10-25.
-5. **Audit di cybersecurity** del linguaggio, del compilatore e dei binari prodotti — richiesto
-   2026-10-25 (memory-safety, overflow, panic, iniezioni in `run`/SQL/HTML, percorsi file, binari).
-4. **Scelte di design** (sopra) da discutere quando il nucleo è completo.
+Fatto finora: **nucleo "da ogni linguaggio" completo** (Piano 1, incluse globali, ternario, `in`, `**`,
+bit a bit, `s[i]`, set, comprehension), **libreria matematica**, **self-hosting fasi 1-2** (lexer e parser
+in Logyx, 87/87 a specchio).
+
+1. **Audit di tutti i comandi** (richiesto 2026-10-25): parte 1 inventario ✅, parte 2 esempi del
+   riferimento ✅ (`tests/riferimento.sh`), parte 3 casi limite ✅ (`tests/limiti.sh`: interi verificati,
+   float IEEE, indici, errori `Errore: <motivo>` uguali nei tre backend). **Resta la parte 4:
+   completezza della dotazione** (es. notazione scientifica `1e21`, `to_int`/`to_float` fallibili,
+   funzioni mancanti rispetto alle librerie standard di riferimento).
+2. **Audit di cybersecurity** (richiesto 2026-10-25; si fa quando lo dice l'utente): memory-safety,
+   panic, iniezioni in `run`/SQL/HTML, percorsi file, ricorsione profonda, hardening dei binari.
+3. **Piano verso il primo piano** (sopra), **funzionalità prima**: errori sempre di Logyx → metodi e
+   interfacce → concorrenza → generici → prestazioni (riferimenti, benchmark contro Go) → libreria
+   standard → strumenti (`fmt`, `test`, LSP) → pacchetti → specifica e stabilità.
+4. **Self-hosting fasi 3+** (inferenza, generazione, poi backend proprio): conviene **dopo** le nuove
+   funzionalità, perché il compilatore in Logyx dovrà supportare tutto ciò che il linguaggio offre; le
+   funzionalità si sviluppano prima nel compilatore attuale (più rapido da far evolvere).
+5. **Scelte di design** ancora aperte (sopra): argomenti con nome, spread.
 
 Ogni tappa segue il ciclo già rodato: implementare nei tre backend, aggiungere un esempio, mantenere
 verde `tests/conformance.sh`.

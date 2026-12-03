@@ -222,7 +222,7 @@ unsafe fn __logyx_recv_str(ptr: i32) -> String {
     for k in &keys {
         toml += &format!("{} = {}\n", k, deps[*k]);
     }
-    toml += "\n[profile.release]\nopt-level = \"z\"\nlto = true\n";
+    toml += "\n[profile.release]\nopt-level = \"z\"\nlto = true\noverflow-checks = true\n";
     std::fs::write(format!("{dir}/Cargo.toml"), toml)
         .map_err(|e| error::LogyxError::new(format!("{dir}/Cargo.toml: {e}")))?;
     std::fs::write(format!("{dir}/src/lib.rs"), lib)
@@ -443,7 +443,7 @@ fn run_render(path: &str, route_path: &str) -> Result<(), error::LogyxError> {
     std::fs::write(&out_rs, &rust).map_err(|e| error::LogyxError::new(format!("{out_rs}: {e}")))?;
     let bin = local_exe(strip_ext(path) + "_bin");
     let comp = std::process::Command::new("rustc")
-        .args(["-O", &out_rs, "-o", &bin])
+        .args(["-O", "-C", "overflow-checks=on", &out_rs, "-o", &bin])
         .output()
         .map_err(|e| error::LogyxError::new(format!("rustc: {e}")))?;
     if !comp.status.success() {
@@ -474,10 +474,11 @@ fn build_rustc(path: &str, rust: &str, harden: bool) -> Result<(), error::LogyxE
         return Ok(());
     }
     let bin = local_exe(strip_ext(path) + "_bin");
-    let mut rustc_args: Vec<&str> = vec!["-O", &out_rs, "-o", &bin];
+    // overflow-checks sempre: gli interi di Logyx sono verificati in ogni build
+    let mut rustc_args: Vec<&str> = vec!["-O", "-C", "overflow-checks=on", &out_rs, "-o", &bin];
     if harden {
-        // hardening: niente unwinding sfruttabile, controlli overflow, simboli rimossi
-        rustc_args.extend(["-C", "panic=abort", "-C", "overflow-checks=on", "-C", "strip=symbols"]);
+        // hardening: niente unwinding sfruttabile, simboli rimossi
+        rustc_args.extend(["-C", "panic=abort", "-C", "strip=symbols"]);
         println!("// build hardened (panic=abort, overflow-checks, strip)");
     }
     let comp = std::process::Command::new("rustc")
@@ -542,7 +543,7 @@ fn compile_server(path: &str) -> Result<String, error::LogyxError> {
     for k in &keys {
         toml += &format!("{} = {}\n", k, cg.deps[*k]);
     }
-    toml += "\n[[bin]]\nname = \"logyxserver\"\npath = \"src/main.rs\"\n\n[profile.release]\nopt-level = 3\n";
+    toml += "\n[[bin]]\nname = \"logyxserver\"\npath = \"src/main.rs\"\n\n[profile.release]\nopt-level = 3\noverflow-checks = true\n";
     std::fs::write(format!("{dir}/Cargo.toml"), toml)
         .map_err(|e| error::LogyxError::new(format!("{dir}/Cargo.toml: {e}")))?;
     std::fs::write(format!("{dir}/src/main.rs"), &rust)
@@ -601,11 +602,11 @@ fn build_cargo(
     if harden {
         // hardening: profilo release blindato
         toml += "\n[[bin]]\nname = \"logyxprog\"\npath = \"src/main.rs\"\n\n\
-                 [profile.release]\nopt-level = 3\nlto = true\ncodegen-units = 1\n\
+                 [profile.release]\nopt-level = 3\noverflow-checks = true\nlto = true\ncodegen-units = 1\n\
                  panic = \"abort\"\noverflow-checks = true\nstrip = true\n";
         println!("// build hardened (panic=abort, overflow-checks, strip, lto)");
     } else {
-        toml += "\n[[bin]]\nname = \"logyxprog\"\npath = \"src/main.rs\"\n\n[profile.release]\nopt-level = 3\n";
+        toml += "\n[[bin]]\nname = \"logyxprog\"\npath = \"src/main.rs\"\n\n[profile.release]\nopt-level = 3\noverflow-checks = true\n";
     }
     std::fs::write(format!("{dir}/Cargo.toml"), toml)
         .map_err(|e| error::LogyxError::new(format!("{dir}/Cargo.toml: {e}")))?;

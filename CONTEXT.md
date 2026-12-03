@@ -77,6 +77,28 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **2026-12-03/04 — AUDIT PARTE 3 (casi limite) FATTA + PIANO "PRIMO PIANO":**
+> - Semantica comune nei 3 backend: interi 64 bit **verificati** (overflow/`/0`/`%0`/shift fuori 0..63/
+>   `**` con esponente negativo → errore), float **IEEE** (inf/-inf/NaN, `%` float = fmod), stampa float
+>   come Display di Rust (niente esponente), indici controllati (`indice fuori dai limiti: i (lunghezza n)`,
+>   `chiave non presente: k`), `substring`/`slice` tolleranti (clamp), `split(s, "")` = caratteri,
+>   `min/max` misti → float, `int()`/`float()` da stringa con trim e grammatica alla Rust.
+> - Nativo: `RT_HELPER` sempre emesso (`__lx_fail`, `__lx_idx`, `__lx_char`, `__lx_substr`, `__lx_slice`,
+>   `__lx_pow`, `__lx_split`, hook `__lx_hook_exit` in `main` → `Errore: <motivo>` + exit 1);
+>   `-C overflow-checks=on` in OGNI build (rustc e profili cargo, anche nel transpiler); file con
+>   `#![allow(arithmetic_overflow, unconditional_panic)]`. Server: `catch_unwind` per richiesta → 500,
+>   il server non cade (anti-DoS). Interprete: helper `_ck/_ipow/_fdiv/_fpow/_fmath/_shift/_idx/_clamp`,
+>   `_float_str`; main.py converte ogni eccezione Python in `Errore: …` (RecursionError compresa).
+> - Nuovo test permanente `tests/limiti.sh` (+ `limiti.py`, casi in `tests/limiti/casi.txt`): 39/39.
+> - ROADMAP: sezione **"Piano verso un linguaggio di primo piano (metro di misura: Go)"** con tabella
+>   obiettivi/misure; FUNZIONALITÀ PRIMA (velocità di compilazione ultima, per scelta dell'utente);
+>   percorso per togliere Python e poi Rust (backend proprio). Ordine: audit parte 4 → cyber (quando lo
+>   dice l'utente) → errori sempre di Logyx → metodi/interfacce → concorrenza → generici → prestazioni →
+>   stdlib → strumenti → pacchetti → spec; self-hosting fasi 3+ DOPO le nuove funzionalità.
+> - Noto ma non risolto: ricorsione infinita nel nativo = stack overflow con abort (non `Errore: …`) →
+>   va all'audit cyber. Notazione scientifica `1e21` non supportata → audit parte 4.
+> - **GitHub: solo commit locali** finché l'utente non dice di pubblicare (regola ufficio).
+>
 > **AUDIT COMANDI IN CORSO (2026-10-25)** — fatto finora: inventario builtin (64, presenti nei 3
 > backend); `tests/riferimento.sh` (NUOVO, permanente: ogni esempio di docs/riferimento.html eseguito
 > nei 3 backend e confrontato con l'output dichiarato → 86/86, 29 esclusi motivati). Corretti:

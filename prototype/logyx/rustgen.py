@@ -61,6 +61,70 @@ def _parse_fn_type(t):
     params = [s.strip() for s in params_str.split(",")] if params_str else []
     return params, ret
 
+# Supporto di esecuzione comune ai tre backend (errori `Errore: <motivo>`, interi
+# verificati, indici controllati). Stesso testo di RT_HELPER nel compilatore.
+_RT_HELPER = r'''#[allow(dead_code)]
+fn __lx_fail(msg: String) -> ! { panic!("__lx:{}", msg) }
+#[allow(dead_code)]
+fn __lx_msg(m: &str) -> String {
+    if let Some(r) = m.strip_prefix("__lx:") { return r.to_string(); }
+    if m.starts_with("attempt to divide by zero") { return "divisione per zero".to_string(); }
+    if m.starts_with("attempt to calculate the remainder with a divisor of zero") { return "modulo per zero".to_string(); }
+    if m.starts_with("attempt to shift") { return "scorrimento fuori dai limiti (0..63)".to_string(); }
+    if m.starts_with("attempt to") && m.contains("overflow") { return "overflow intero".to_string(); }
+    format!("errore interno: {}", m)
+}
+#[allow(dead_code)]
+fn __lx_panic_msg(p: &(dyn std::any::Any + Send)) -> String {
+    let raw = if let Some(s) = p.downcast_ref::<&str>() { s.to_string() }
+        else if let Some(s) = p.downcast_ref::<String>() { s.clone() }
+        else { "errore sconosciuto".to_string() };
+    __lx_msg(&raw)
+}
+#[allow(dead_code)]
+fn __lx_hook_exit() {
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("Errore: {}", __lx_panic_msg(info.payload()));
+        std::process::exit(1);
+    }));
+}
+#[allow(dead_code)]
+fn __lx_idx(i: i64, len: usize) -> usize {
+    if i < 0 || (i as u64) >= len as u64 { __lx_fail(format!("indice fuori dai limiti: {} (lunghezza {})", i, len)) }
+    i as usize
+}
+#[allow(dead_code)]
+fn __lx_char(s: &str, i: i64) -> String {
+    let n = s.chars().count();
+    s.chars().nth(__lx_idx(i, n)).unwrap().to_string()
+}
+#[allow(dead_code)]
+fn __lx_clamp(i: i64, len: usize) -> usize { if i < 0 { 0 } else if (i as u64) > len as u64 { len } else { i as usize } }
+#[allow(dead_code)]
+fn __lx_substr(s: &str, a: i64, b: i64) -> String {
+    let n = s.chars().count();
+    let (a, b) = (__lx_clamp(a, n), __lx_clamp(b, n));
+    if a >= b { return String::new(); }
+    s.chars().skip(a).take(b - a).collect()
+}
+#[allow(dead_code)]
+fn __lx_slice<T: Clone>(v: &[T], a: i64, b: i64) -> Vec<T> {
+    let (a, b) = (__lx_clamp(a, v.len()), __lx_clamp(b, v.len()));
+    if a >= b { return Vec::new(); }
+    v[a..b].to_vec()
+}
+#[allow(dead_code)]
+fn __lx_pow(b: i64, e: i64) -> i64 {
+    if e < 0 { __lx_fail("esponente negativo in una potenza intera (usa un float)".to_string()) }
+    if e > u32::MAX as i64 { __lx_fail("overflow intero".to_string()) }
+    match b.checked_pow(e as u32) { Some(r) => r, None => __lx_fail("overflow intero".to_string()) }
+}
+#[allow(dead_code)]
+fn __lx_split(s: &str, sep: &str) -> Vec<String> {
+    if sep.is_empty() { return s.chars().map(|c| c.to_string()).collect(); }
+    s.split(sep).map(|x| x.to_string()).collect()
+}'''
+
 # Rappresentazione testuale comune (print, str, interpolazione): identica nei tre
 # backend. Stesso testo di SHOW_HELPER nel compilatore.
 _SHOW_HELPER = r'''trait LxShow { fn lx(&self) -> String; }
@@ -287,9 +351,11 @@ class RustTranspiler:
                 else:
                     vs.append(vname)
             struct_defs.append(f"#[derive(Clone, PartialEq)]\nenum {name} {{ {', '.join(vs)} }}")
-        pieces = []
+        # gli errori "costanti" (es. 1 / 0 nel sorgente) restano errori di esecuzione
+        pieces = ["#![allow(arithmetic_overflow, unconditional_panic)]"]
         if self.uses_serde:
             pieces.append("use serde::{Serialize, Deserialize};")
+        pieces.append(_RT_HELPER)
         if self.uses_json:
             pieces.append(_JSON_HELPER)
         if self.uses_show:
@@ -416,6 +482,9 @@ class RustTranspiler:
                 self.kinds[n] = "map"
                 self.map_val[n] = kv
         body = self.block(f.body, declared, 1)
+        if f.name == "main":
+            # errori di esecuzione: `Errore: <motivo>` e codice 1 (come l'interprete)
+            body = "    __lx_hook_exit();\n" + body
         return f"fn {f.name}({params}){ret_str} {{\n{body}\n}}"
 
     @staticmethod
@@ -1084,7 +1153,8 @@ class RustTranspiler:
                 val = self._arg(s.value)
                 if is_map:
                     return pad + f"{base}.insert({self._arg(s.target.index)}, {val});"
-                return pad + f"{base}[({self.expr(s.target.index)}) as usize] = {val};"
+                return pad + (f"{{ let __i = __lx_idx({self.expr(s.target.index)}, {base}.len()); "
+                              f"{base}[__i] = {val}; }}")
             if not isinstance(s.target, N.Identifier):
                 raise LogyxError("il transpiler v0 assegna solo a variabili o a elementi (x[i] = v)")
             name = s.target.name
@@ -1210,13 +1280,17 @@ class RustTranspiler:
         # insieme → rimozione per valore; lista → rimozione per indice
         if getattr(self, "kinds", {}).get(args[0].name) == "set":
             return f"{args[0].name}.remove(&({self.expr(args[1])}));"
-        return f"{args[0].name}.remove(({self.expr(args[1])}) as usize);"
+        n = args[0].name
+        return f"{{ let __i = __lx_idx({self.expr(args[1])}, {n}.len()); {n}.remove(__i); }}"
 
     def sort_call(self, args):
         if len(args) != 1:
             raise LogyxError("sort accetta un solo argomento: sort(lista)")
         if not isinstance(args[0], N.Identifier):
             raise LogyxError("sort nel transpiler v0 richiede una variabile lista come argomento")
+        if self.list_elem.get(args[0].name) == "float":
+            # i float non hanno un ordine totale in Rust → total_cmp
+            return f"{args[0].name}.sort_by(|a, b| a.total_cmp(b));"
         return f"{args[0].name}.sort();"
 
     def _json_value(self, rust_expr, type_str):
@@ -1500,7 +1574,7 @@ class RustTranspiler:
                 lt = self._type_of(e.left, self.cur_types)
                 if lt == "float":
                     return f"(({self.expr(e.left)}) as f64).powf(({self.expr(e.right)}) as f64)"
-                return f"({self.expr(e.left)}).pow(({self.expr(e.right)}) as u32)"
+                return f"__lx_pow({self.expr(e.left)}, {self.expr(e.right)})"
             if e.op == "+" and (self._is_string_expr(e.left) or self._is_string_expr(e.right)):
                 return f'format!("{{}}{{}}", {self.expr(e.left)}, {self.expr(e.right)})'
             return f"({self.expr(e.left)} {e.op} {self.expr(e.right)})"
@@ -1574,12 +1648,16 @@ class RustTranspiler:
             return f"({self.expr(e.operand)})?"
         if t == "Index":
             if isinstance(e.target, N.Identifier) and getattr(self, "kinds", {}).get(e.target.name) == "map":
-                return f"{self.expr(e.target)}.get(&({self.expr(e.index)})).unwrap().clone()"
+                # chiave assente → errore di esecuzione con la chiave
+                self.uses_show = True
+                return (f"{{ let __k = {self._arg(e.index)}; match {self.expr(e.target)}.get(&__k) "
+                        '{ Some(__v) => __v.clone(), None => __lx_fail(format!("chiave non presente: {}", '
+                        "__k.lx())) } }")
             # indicizzazione di stringa: s[i] → il carattere come stringa di 1
             if self._type_of(e.target, self.cur_types) == "string":
-                return (f"({self.expr(e.target)}).chars().nth(({self.expr(e.index)}) as usize)"
-                        ".map(|__c| __c.to_string()).unwrap_or_default()")
-            return f"{self.expr(e.target)}[({self.expr(e.index)}) as usize].clone()"
+                return f"__lx_char(&({self.expr(e.target)}), {self.expr(e.index)})"
+            return (f"{{ let __v = &({self.expr(e.target)}); "
+                    f"__v[__lx_idx({self.expr(e.index)}, __v.len())].clone() }}")
         if t == "Field":
             # variante di enum senza payload: Nome.Variante -> Nome::Variante
             if isinstance(e.target, N.Identifier) and e.target.name in getattr(self, "enums", {}):
@@ -1622,7 +1700,7 @@ class RustTranspiler:
                     rust_ty, default = ("i64", "0") if nm == "int" else ("f64", "0.0")
                     if at in ("int", "float"):
                         return f"(({ex}) as {rust_ty})"
-                    return f"({ex}).parse::<{rust_ty}>().unwrap_or({default})"
+                    return f"({ex}).trim().parse::<{rust_ty}>().unwrap_or({default})"
                 if nm == "abs":
                     if len(e.args) != 1:
                         raise LogyxError("abs accetta un solo argomento")
@@ -1630,6 +1708,11 @@ class RustTranspiler:
                 if nm in ("min", "max"):
                     if len(e.args) != 2:
                         raise LogyxError(f"{nm} accetta due argomenti")
+                    ta = self._type_of(e.args[0], self.cur_types)
+                    tb = self._type_of(e.args[1], self.cur_types)
+                    if "float" in (ta, tb):
+                        # int e float misti: si confronta (e si restituisce) come float
+                        return f"(({self.expr(e.args[0])}) as f64).{nm}(({self.expr(e.args[1])}) as f64)"
                     return f"({self.expr(e.args[0])}).{nm}({self.expr(e.args[1])})"
                 if nm in ("upper", "lower"):
                     if len(e.args) != 1:
@@ -1692,7 +1775,11 @@ class RustTranspiler:
                 if nm == "pow":
                     if len(e.args) != 2:
                         raise LogyxError("pow accetta due argomenti: pow(base, esponente)")
-                    return f"({self.expr(e.args[0])}).pow(({self.expr(e.args[1])}) as u32)"
+                    # float → powf; interi → potenza verificata (overflow, esponente negativo)
+                    if "float" in (self._type_of(e.args[0], self.cur_types),
+                                   self._type_of(e.args[1], self.cur_types)):
+                        return f"(({self.expr(e.args[0])}) as f64).powf(({self.expr(e.args[1])}) as f64)"
+                    return f"__lx_pow({self.expr(e.args[0])}, {self.expr(e.args[1])})"
                 if nm == "sum":
                     if len(e.args) != 1:
                         raise LogyxError("sum accetta un solo argomento")
@@ -1732,8 +1819,8 @@ class RustTranspiler:
                 if nm == "slice":
                     if len(e.args) != 3:
                         raise LogyxError("slice accetta tre argomenti: slice(lista, inizio, fine)")
-                    return (f"({self.expr(e.args[0])})[({self.expr(e.args[1])}) as usize.."
-                            f"({self.expr(e.args[2])}) as usize].to_vec()")
+                    return (f"__lx_slice(&({self.expr(e.args[0])}), {self.expr(e.args[1])}, "
+                            f"{self.expr(e.args[2])})")
                 if nm == "random":
                     if len(e.args) != 0:
                         raise LogyxError("random non accetta argomenti")
@@ -1755,15 +1842,13 @@ class RustTranspiler:
                 if nm == "substring":
                     if len(e.args) != 3:
                         raise LogyxError("substring accetta tre argomenti: substring(stringa, inizio, fine)")
-                    # indici in CARATTERI (non byte): niente panico su testo UTF-8
-                    return (f"{{ let (__a, __b) = (({self.expr(e.args[1])}) as usize, "
-                            f"({self.expr(e.args[2])}) as usize); ({self.expr(e.args[0])}).chars()"
-                            ".skip(__a).take(__b.saturating_sub(__a)).collect::<String>() }")
+                    # indici in CARATTERI (non byte), limiti riportati nell'intervallo valido
+                    return f"__lx_substr(&({self.expr(e.args[0])}), {self.expr(e.args[1])}, {self.expr(e.args[2])})"
                 if nm == "split":
                     if len(e.args) != 2:
                         raise LogyxError("split accetta due argomenti: split(stringa, separatore)")
-                    return (f"({self.expr(e.args[0])}).split(({self.expr(e.args[1])}).as_str())"
-                            ".map(|x| x.to_string()).collect::<Vec<String>>()")
+                    # separatore vuoto → lista dei caratteri
+                    return f"__lx_split(&({self.expr(e.args[0])}), &({self.expr(e.args[1])}))"
                 if nm == "join":
                     if len(e.args) != 2:
                         raise LogyxError("join accetta due argomenti: join(lista, separatore)")

@@ -1,0 +1,62 @@
+# Copyright (C) 2026 Daniele Deplano (RedRider21)
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Casi limite: "nome|prima riga" + righe successive = corpo di main().
+divint_neg|print(-7 / 2)
+modint_neg|print(-7 % 2)
+mod_divneg|print(7 % -2)
+div_zero_int|a = 0
+print(10 / a)
+mod_zero_int|a = 0
+print(10 % a)
+div_zero_float|a = 0.0
+print(1.0 / a)
+overflow_add|a = 9223372036854775807
+print(a + 1)
+overflow_mul|a = 3037000500
+print(a * a)
+pow_neg_exp|print(2 ** -1)
+pow_big|print(2 ** 70)
+abs_min|a = -9223372036854775807 - 1
+print(abs(a))
+list_oob|xs = [1, 2, 3]
+print(xs[5])
+list_negidx|xs = [1, 2, 3]
+print(xs[-1])
+str_oob|s = "abc"
+print(s[10])
+str_negidx|s = "abc"
+print(s[-1])
+substr_neg|print(substring("abcdef", -3, 6))
+substr_oob|print(substring("abc", 1, 99))
+slice_oob|xs = [1, 2, 3]
+print(slice(xs, 1, 99))
+slice_rev|xs = [1, 2, 3]
+print(slice(xs, 2, 1))
+map_missing|m = {"a": 1}
+print(m["z"])
+remove_oob|xs = [1, 2]
+remove(xs, 5)
+print(xs)
+int_bad|print(int("abc"))
+int_spaces|print(int(" 42 "))
+int_float_str|print(int("3.7"))
+float_bad|print(float("x"))
+int_of_float|print(int(-3.7))
+float_print_small|print(0.0000001)
+float_print_sum|print(0.1 + 0.2)
+sqrt_neg|print(sqrt(-1.0))
+log_zero|print(log(0.0))
+round_half|print(round(2.5))
+round_neg_half|print(round(-2.5))
+sort_floats|xs = [2.5, 1.5]
+sort(xs)
+print(xs)
+sort_strings|xs = ["b", "é", "a", "Z"]
+sort(xs)
+print(xs)
+split_empty_sep|print(split("abc", ""))
+upper_sz|print(upper("straße"))
+len_emoji|print(len("ciao😀"))
+min_mixed|print(min(1, 2.5))
+shift_big|print(1 << 70)

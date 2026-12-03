@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import json
 import math
+from decimal import Decimal
 import os
 import random as _random
 import re as _re
@@ -151,6 +152,18 @@ class Environment:
         env.vars[name] = value
 
 
+def _float_str(v):
+    """Float scritto come il Display di Rust: inf/-inf/NaN, niente esponente, niente '.0'."""
+    if math.isnan(v):
+        return "NaN"
+    if math.isinf(v):
+        return "inf" if v > 0 else "-inf"
+    s = format(Decimal(repr(v)), "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s
+
+
 def logyx_str(v):
     if v is True:
         return "true"
@@ -161,7 +174,7 @@ def logyx_str(v):
     if isinstance(v, str):
         return v
     if isinstance(v, float):
-        return str(int(v)) if v.is_integer() else repr(v)
+        return _float_str(v)
     # collezioni: rappresentazione comune ai tre backend (mappe e insiemi ORDINATI)
     if isinstance(v, list):
         return "[" + ", ".join(logyx_str(x) for x in v) + "]"
@@ -181,6 +194,91 @@ def logyx_str(v):
     if isinstance(v, EnumValue):
         return f"{v.type_name}.{v.variant}"
     return str(v)
+
+
+# --- semantica numerica comune ai tre backend ---
+# Interi a 64 bit verificati: un risultato fuori dal range è "overflow intero" (come
+# Rust con overflow-checks); i float seguono IEEE 754 (inf, -inf, NaN) invece di
+# sollevare eccezioni come farebbe Python.
+I64_MIN, I64_MAX = -(2 ** 63), 2 ** 63 - 1
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _ck(v):
+    if _is_int(v) and not (I64_MIN <= v <= I64_MAX):
+        raise LogyxError("overflow intero")
+    return v
+
+
+def _ipow(b, e):
+    if e < 0:
+        raise LogyxError("esponente negativo in una potenza intera (usa un float)")
+    if b in (0, 1):
+        return b if e > 0 else 1
+    if b == -1:
+        return 1 if e % 2 == 0 else -1
+    if e > 63:
+        raise LogyxError("overflow intero")
+    return _ck(b ** e)
+
+
+def _fdiv(a, b):
+    if b == 0:
+        if a == 0 or math.isnan(a):
+            return math.nan
+        return math.copysign(math.inf, a) * math.copysign(1.0, b)
+    return a / b
+
+
+def _fpow(a, b):
+    try:
+        return math.pow(a, b)
+    except OverflowError:
+        neg = a < 0 and float(b).is_integer() and int(b) % 2 == 1
+        return -math.inf if neg else math.inf
+    except ValueError:
+        return math.nan
+
+
+def _fmath(f):
+    """Funzione matematica con risultato IEEE: domini non validi → NaN, overflow → inf."""
+    def g(x):
+        try:
+            return f(x)
+        except OverflowError:
+            return math.inf
+        except ValueError:
+            if f in (math.log, math.log10) and x == 0:
+                return -math.inf
+            return math.nan
+    return g
+
+
+def _shift(a, b, left):
+    if b < 0 or b > 63:
+        raise LogyxError("scorrimento fuori dai limiti (0..63)")
+    if not left:
+        return a >> b
+    v = (a << b) & 0xFFFFFFFFFFFFFFFF          # 64 bit, complemento a due (come Rust)
+    return v - (1 << 64) if v >= (1 << 63) else v
+
+
+def _idx(i, n):
+    if not _is_int(i) or i < 0 or i >= n:
+        raise LogyxError(f"indice fuori dai limiti: {logyx_str(i)} (lunghezza {n})")
+    return i
+
+
+def _clamp(i, n):
+    return 0 if i < 0 else (n if i > n else i)
+
+
+_INT_RE = _re.compile(r"[+-]?[0-9]+")
+_FLOAT_RE = _re.compile(r"[+-]?([0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][+-]?[0-9]+)?"
+                        r"|inf|infinity|nan)", _re.IGNORECASE)
 
 
 def _intdiv(a, b):
@@ -217,18 +315,28 @@ class Interpreter:
             if isinstance(x, bool):
                 return 1 if x else 0
             if isinstance(x, str):
-                try:
-                    return int(x)
-                except ValueError:
+                # come Rust: cifre ASCII con segno opzionale, spazi ai lati ignorati;
+                # non valido o fuori range → 0
+                t = x.strip()
+                if not _INT_RE.fullmatch(t):
                     return 0
-            return int(x)  # float -> tronca verso zero; int -> sé stesso
+                v = int(t)
+                return v if I64_MIN <= v <= I64_MAX else 0
+            if isinstance(x, float):
+                # float → int: tronca verso zero, satura ai limiti, NaN → 0 (come `as i64`)
+                if math.isnan(x):
+                    return 0
+                if x >= I64_MAX:
+                    return I64_MAX
+                if x <= I64_MIN:
+                    return I64_MIN
+                return int(x)
+            return x
 
         def _to_float(x):
             if isinstance(x, str):
-                try:
-                    return float(x)
-                except ValueError:
-                    return 0.0
+                t = x.strip()
+                return float(t) if _FLOAT_RE.fullmatch(t) else 0.0
             return float(x)
 
         g.define("int", _to_int)
@@ -260,21 +368,23 @@ class Interpreter:
                 raise LogyxError("remove: il primo argomento deve essere una lista o un insieme")
             if not isinstance(x, int) or isinstance(x, bool):
                 raise LogyxError("remove: l'indice deve essere un intero")
-            if x < 0 or x >= len(coll):
-                raise LogyxError("remove: indice fuori dai limiti")
+            _idx(x, len(coll))
             coll.pop(x)
             return None
 
         g.define("remove", _remove)
         g.define("add", lambda s, x: s.add(x))
-        g.define("abs", lambda x: abs(x))
-        g.define("min", lambda a, b: a if a <= b else b)
-        g.define("max", lambda a, b: a if a >= b else b)
+        g.define("abs", lambda x: _ck(abs(x)))
+        # int e float misti: si confronta (e si restituisce) come float
+        g.define("min", lambda a, b: (float(a if a <= b else b) if isinstance(a, float) or isinstance(b, float)
+                                      else (a if a <= b else b)))
+        g.define("max", lambda a, b: (float(a if a >= b else b) if isinstance(a, float) or isinstance(b, float)
+                                      else (a if a >= b else b)))
         g.define("upper", lambda s: s.upper())
         g.define("lower", lambda s: s.lower())
         g.define("contains", lambda lst, x: x in lst)
         g.define("trim", lambda s: s.strip())
-        g.define("pow", lambda b, e: b ** e)
+        g.define("pow", lambda b, e: _ipow(b, e) if _is_int(b) and _is_int(e) else _fpow(b, e))
         g.define("sum", lambda lst: sum(lst))
 
         def _sort(lst):
@@ -292,7 +402,8 @@ class Interpreter:
             lambda x: int(math.floor(x + 0.5)) if x >= 0 else int(math.ceil(x - 0.5)),
         )
         # slice(lista, inizio, fine) → nuova lista (copia), come (&v[a..b]).to_vec()
-        g.define("slice", lambda lst, a, b: list(lst[a:b]))
+        # limiti riportati nell'intervallo valido (negativi → 0); inizio ≥ fine → vuota
+        g.define("slice", lambda lst, a, b: list(lst[_clamp(a, len(lst)):_clamp(b, len(lst))]))
         # random → float in [0,1); non deterministico (fuori dalla suite di conformità)
         g.define("random", lambda: _random.random())
         g.define("has", lambda m, k: k in m)
@@ -349,21 +460,22 @@ class Interpreter:
             "run_code",
             lambda c: _subprocess.run(c, shell=True, capture_output=True).returncode,
         )
-        g.define("sqrt", lambda x: math.sqrt(x))
+        g.define("sqrt", _fmath(math.sqrt))
         # libreria matematica (float): trigonometria, logaritmi, esponenziale, costanti
-        g.define("sin", lambda x: math.sin(x))
-        g.define("cos", lambda x: math.cos(x))
-        g.define("tan", lambda x: math.tan(x))
-        g.define("log", lambda x: math.log(x))      # logaritmo naturale (ln)
-        g.define("log10", lambda x: math.log10(x))
-        g.define("exp", lambda x: math.exp(x))
+        g.define("sin", _fmath(math.sin))
+        g.define("cos", _fmath(math.cos))
+        g.define("tan", _fmath(math.tan))
+        g.define("log", _fmath(math.log))      # logaritmo naturale (ln)
+        g.define("log10", _fmath(math.log10))
+        g.define("exp", _fmath(math.exp))
         g.define("pi", lambda: math.pi)
         g.define("e", lambda: math.e)
         # matches(stringa, pattern): vero se la regex trova una corrispondenza (ovunque)
         g.define("matches", lambda s, p: _re.search(p, s) is not None)
         g.define("index_of", lambda s, sub: s.find(sub))
-        g.define("substring", lambda s, a, b: s[a:b])
-        g.define("split", lambda s, sep: s.split(sep))
+        g.define("substring", lambda s, a, b: s[_clamp(a, len(s)):_clamp(b, len(s))])
+        # separatore vuoto → lista dei caratteri
+        g.define("split", lambda s, sep: list(s) if sep == "" else s.split(sep))
         g.define("join", lambda lista, sep: sep.join(lista))
         g.define("replace", lambda s, frm, to: s.replace(frm, to))
 
@@ -614,7 +726,10 @@ class Interpreter:
             env.assign(target.name, value)
         elif isinstance(target, N.Index):
             coll = self.eval(target.target, env)
-            coll[self.eval(target.index, env)] = value
+            idx = self.eval(target.index, env)
+            if isinstance(coll, list):
+                idx = _idx(idx, len(coll))
+            coll[idx] = value
         else:
             raise LogyxError("bersaglio di assegnazione non valido")
 
@@ -769,7 +884,7 @@ class Interpreter:
         if n.op == "not":
             return not truthy(v)
         if n.op == "-":
-            return -v
+            return _ck(-v)
         if n.op == "~":
             return ~v
         raise LogyxError(f"operatore unario sconosciuto: {n.op}")
@@ -787,13 +902,15 @@ class Interpreter:
         if op == "+":
             if isinstance(a, str) or isinstance(b, str):
                 return logyx_str(a) + logyx_str(b)
-            return a + b
+            return _ck(a + b)
         if op == "-":
-            return a - b
+            return _ck(a - b)
         if op == "*":
-            return a * b
+            return _ck(a * b)
         if op == "**":
-            return a ** b
+            if _is_int(a) and _is_int(b):
+                return _ipow(a, b)
+            return _fpow(a, b)
         if op == "&":
             return a & b
         if op == "|":
@@ -801,21 +918,24 @@ class Interpreter:
         if op == "^":
             return a ^ b
         if op == "<<":
-            return a << b
+            return _shift(a, b, True)
         if op == ">>":
-            return a >> b
+            return _shift(a, b, False)
         if op == "/":
-            if b == 0:
-                raise LogyxError("divisione per zero")
-            if isinstance(a, int) and isinstance(b, int):
-                return _intdiv(a, b)
-            return a / b
+            if _is_int(a) and _is_int(b):
+                if b == 0:
+                    raise LogyxError("divisione per zero")
+                return _ck(_intdiv(a, b))
+            return _fdiv(a, b)
         if op == "%":
-            if b == 0:
-                raise LogyxError("modulo per zero")
-            if isinstance(a, int) and isinstance(b, int):
+            if _is_int(a) and _is_int(b):
+                if b == 0:
+                    raise LogyxError("modulo per zero")
+                if a == I64_MIN and b == -1:
+                    raise LogyxError("overflow intero")
                 return a - _intdiv(a, b) * b
-            return a % b
+            # float: resto con il segno del dividendo (fmod, come Rust); per zero → NaN
+            return math.fmod(a, b) if b != 0 else math.nan
         if op == "==":
             return a == b
         if op == "!=":
@@ -839,10 +959,13 @@ class Interpreter:
     def ex_Index(self, n, env):
         coll = self.eval(n.target, env)
         idx = self.eval(n.index, env)
-        try:
+        if isinstance(coll, dict):
+            if idx not in coll:
+                raise LogyxError(f"chiave non presente: {logyx_str(idx)}")
             return coll[idx]
-        except Exception:
-            raise LogyxError("indice non valido")
+        if isinstance(coll, (list, str, tuple)):
+            return coll[_idx(idx, len(coll))]
+        raise LogyxError("indice non valido")
 
     def ex_Call(self, n, env):
         # costruzione di variante enum con payload: E.Var(args) -> EnumValue

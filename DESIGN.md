@@ -28,6 +28,14 @@ Due caratteristiche lo definiscono:
   stesso risultato garantito dai test di conformità. Anche dopo il self-hosting resteranno entrambi:
   un compilatore e un interprete scritti in Logyx.
 
+### Semantica numerica ed errori di esecuzione (decisa 2026-12-03)
+
+Interi a **64 bit verificati** (overflow = errore, mai un valore sbagliato in silenzio: è anche una scelta
+di sicurezza), **float IEEE 754** come Go/Rust/Java/JavaScript, indici controllati (fuori dai limiti =
+errore con indice e lunghezza; `substring`/`slice` tolleranti), errori di esecuzione sempre nel formato
+`Errore: <motivo>` con codice d'uscita 1, identici in interprete e compilato. Un errore in una route
+non ferma il server (risposta 500). Verificato da `tests/limiti.sh`.
+
 ## Versione 0 e piano di bootstrap
 
 Logyx è alla **versione 0**. Python e Rust, che compaiono in questa fase, sono **impalcature

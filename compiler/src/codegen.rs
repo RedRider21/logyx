@@ -79,6 +79,72 @@ fn rust_str_lit(s: &str) -> String {
 /// Rappresentazione testuale di un valore, identica nei tre backend (print, str,
 /// interpolazione): liste `[a, b]`, mappe `{k: v}` con chiavi ordinate, insiemi
 /// `{a, b}` ordinati, tuple `(a, b)`, record `Nome(campo: v)`, enum `Tipo.Variante`.
+/// Supporto di esecuzione, identico nei tre backend: gli errori di esecuzione escono
+/// come `Errore: <motivo>` (stderr, codice 1) invece che come panico di Rust; gli
+/// interi sono verificati (overflow, divisione per zero, scorrimenti, esponenti);
+/// gli indici fuori dai limiti danno un errore con indice e lunghezza.
+const RT_HELPER: &str = r#"#[allow(dead_code)]
+fn __lx_fail(msg: String) -> ! { panic!("__lx:{}", msg) }
+#[allow(dead_code)]
+fn __lx_msg(m: &str) -> String {
+    if let Some(r) = m.strip_prefix("__lx:") { return r.to_string(); }
+    if m.starts_with("attempt to divide by zero") { return "divisione per zero".to_string(); }
+    if m.starts_with("attempt to calculate the remainder with a divisor of zero") { return "modulo per zero".to_string(); }
+    if m.starts_with("attempt to shift") { return "scorrimento fuori dai limiti (0..63)".to_string(); }
+    if m.starts_with("attempt to") && m.contains("overflow") { return "overflow intero".to_string(); }
+    format!("errore interno: {}", m)
+}
+#[allow(dead_code)]
+fn __lx_panic_msg(p: &(dyn std::any::Any + Send)) -> String {
+    let raw = if let Some(s) = p.downcast_ref::<&str>() { s.to_string() }
+        else if let Some(s) = p.downcast_ref::<String>() { s.clone() }
+        else { "errore sconosciuto".to_string() };
+    __lx_msg(&raw)
+}
+#[allow(dead_code)]
+fn __lx_hook_exit() {
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("Errore: {}", __lx_panic_msg(info.payload()));
+        std::process::exit(1);
+    }));
+}
+#[allow(dead_code)]
+fn __lx_idx(i: i64, len: usize) -> usize {
+    if i < 0 || (i as u64) >= len as u64 { __lx_fail(format!("indice fuori dai limiti: {} (lunghezza {})", i, len)) }
+    i as usize
+}
+#[allow(dead_code)]
+fn __lx_char(s: &str, i: i64) -> String {
+    let n = s.chars().count();
+    s.chars().nth(__lx_idx(i, n)).unwrap().to_string()
+}
+#[allow(dead_code)]
+fn __lx_clamp(i: i64, len: usize) -> usize { if i < 0 { 0 } else if (i as u64) > len as u64 { len } else { i as usize } }
+#[allow(dead_code)]
+fn __lx_substr(s: &str, a: i64, b: i64) -> String {
+    let n = s.chars().count();
+    let (a, b) = (__lx_clamp(a, n), __lx_clamp(b, n));
+    if a >= b { return String::new(); }
+    s.chars().skip(a).take(b - a).collect()
+}
+#[allow(dead_code)]
+fn __lx_slice<T: Clone>(v: &[T], a: i64, b: i64) -> Vec<T> {
+    let (a, b) = (__lx_clamp(a, v.len()), __lx_clamp(b, v.len()));
+    if a >= b { return Vec::new(); }
+    v[a..b].to_vec()
+}
+#[allow(dead_code)]
+fn __lx_pow(b: i64, e: i64) -> i64 {
+    if e < 0 { __lx_fail("esponente negativo in una potenza intera (usa un float)".to_string()) }
+    if e > u32::MAX as i64 { __lx_fail("overflow intero".to_string()) }
+    match b.checked_pow(e as u32) { Some(r) => r, None => __lx_fail("overflow intero".to_string()) }
+}
+#[allow(dead_code)]
+fn __lx_split(s: &str, sep: &str) -> Vec<String> {
+    if sep.is_empty() { return s.chars().map(|c| c.to_string()).collect(); }
+    s.split(sep).map(|x| x.to_string()).collect()
+}"#;
+
 const SHOW_HELPER: &str = r#"trait LxShow { fn lx(&self) -> String; }
 impl LxShow for i64 { fn lx(&self) -> String { self.to_string() } }
 impl LxShow for f64 { fn lx(&self) -> String { format!("{}", self) } }
@@ -149,6 +215,7 @@ fn __json_obj(mut entries: Vec<(String, String)>) -> String {
 
 /// `main` per il comando `render`: rende la route del percorso passato come argomento.
 const RENDER_MAIN: &str = r#"fn main() {
+    __lx_hook_exit();
     let args: Vec<String> = std::env::args().collect();
     let path = args.get(1).map(|s| s.as_str()).unwrap_or("/");
     match __render_path(path) {
@@ -163,16 +230,23 @@ const SERVER_MAIN: &str = r#"fn main() {
     let port = args.get(1).and_then(|s| s.parse::<u16>().ok()).unwrap_or(8080);
     let addr = format!("127.0.0.1:{}", port);
     let server = tiny_http::Server::http(addr.as_str()).unwrap();
+    // un errore in una route non ferma il server: si registra e si risponde 500
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("Errore: {}", __lx_panic_msg(info.payload()));
+    }));
     eprintln!("Logyx in ascolto su http://{}", addr);
     for req in server.incoming_requests() {
         let path = req.url().split('?').next().unwrap_or("/").to_string();
-        match __render_path(&path) {
-            Some((body, ct)) => {
+        match std::panic::catch_unwind(|| __render_path(&path)) {
+            Ok(Some((body, ct))) => {
                 let h = tiny_http::Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap();
                 let _ = req.respond(tiny_http::Response::from_string(body).with_header(h));
             }
-            None => {
+            Ok(None) => {
                 let _ = req.respond(tiny_http::Response::from_string("not found").with_status_code(404));
+            }
+            Err(_) => {
+                let _ = req.respond(tiny_http::Response::from_string("errore interno").with_status_code(500));
             }
         }
     }
@@ -654,9 +728,13 @@ impl Codegen {
             structs.push(format!("#[derive(Clone, PartialEq)]\nenum {} {{ {} }}", name, vs.join(", ")));
         }
         let mut out = Vec::new();
+        // gli errori "costanti" (es. 1 / 0 scritto nel sorgente) restano errori di
+        // esecuzione con il messaggio di Logyx, invece di bloccare la compilazione
+        out.push("#![allow(arithmetic_overflow, unconditional_panic)]".to_string());
         if self.uses_serde {
             out.push("use serde::{Serialize, Deserialize};".to_string());
         }
+        out.push(RT_HELPER.to_string());
         if self.uses_json {
             out.push(JSON_HELPER.to_string());
         }
@@ -1482,7 +1560,11 @@ impl Codegen {
                 }
             }
         }
-        let body = self.block(&f.body, &mut declared, 1)?;
+        let mut body = self.block(&f.body, &mut declared, 1)?;
+        if f.name == "main" {
+            // errori di esecuzione: `Errore: <motivo>` e codice 1 (come l'interprete)
+            body = format!("    __lx_hook_exit();\n{body}");
+        }
         Ok(format!("fn {}({}){} {{\n{}\n}}", f.name, params, ret_str, body))
     }
 
@@ -1948,7 +2030,13 @@ impl Codegen {
                     return if is_map {
                         Ok(format!("{pad}{}.insert({}, {});", base, self.arg(index)?, val))
                     } else {
-                        Ok(format!("{pad}{}[({}) as usize] = {};", base, self.expr(index)?, val))
+                        Ok(format!(
+                            "{pad}{{ let __i = __lx_idx({}, {}.len()); {}[__i] = {}; }}",
+                            self.expr(index)?,
+                            base,
+                            base,
+                            val
+                        ))
                     };
                 }
                 let name = match target {
@@ -2195,7 +2283,7 @@ impl Codegen {
         if self.kinds.get(&name).map(|s| s.as_str()) == Some("set") {
             return Ok(format!("{}.remove(&({}));", name, self.expr(&args[1])?));
         }
-        Ok(format!("{}.remove(({}) as usize);", name, self.expr(&args[1])?))
+        Ok(format!("{{ let __i = __lx_idx({}, {}.len()); {}.remove(__i); }}", self.expr(&args[1])?, name, name))
     }
 
     fn sort_call(&mut self, args: &[Expr]) -> R<String> {
@@ -2203,7 +2291,13 @@ impl Codegen {
             return Err(LogyxError::new("sort accetta un solo argomento: sort(lista)"));
         }
         match &args[0] {
-            Expr::Ident(n) => Ok(format!("{}.sort();", n)),
+            Expr::Ident(n) => {
+                if self.list_elem.get(n).map(|s| s.as_str()) == Some("float") {
+                    Ok(format!("{}.sort_by(|a, b| a.total_cmp(b));", n))
+                } else {
+                    Ok(format!("{}.sort();", n))
+                }
+            }
             _ => Err(LogyxError::new(
                 "sort richiede una variabile lista come argomento",
             )),
@@ -2571,7 +2665,7 @@ impl Codegen {
                     return Ok(if lt.as_deref() == Some("float") {
                         format!("(({}) as f64).powf(({}) as f64)", self.expr(left)?, self.expr(right)?)
                     } else {
-                        format!("({}).pow(({}) as u32)", self.expr(left)?, self.expr(right)?)
+                        format!("__lx_pow({}, {})", self.expr(left)?, self.expr(right)?)
                     });
                 }
                 if *op == BinOp::Add && (self.is_string_expr(left) || self.is_string_expr(right)) {
@@ -2708,23 +2802,25 @@ impl Codegen {
             Expr::Index { target, index } => {
                 if let Expr::Ident(n) = &**target {
                     if self.kinds.get(n).map(|s| s.as_str()) == Some("map") {
+                        // chiave assente → errore di esecuzione con la chiave
+                        self.uses_show = true;
                         return Ok(format!(
-                            "{}.get(&({})).unwrap().clone()",
-                            self.expr(target)?,
-                            self.expr(index)?
+                            "{{ let __k = {}; match {}.get(&__k) {{ Some(__v) => __v.clone(), None => __lx_fail(format!(\"chiave non presente: {{}}\", __k.lx())) }} }}",
+                            self.arg(index)?,
+                            self.expr(target)?
                         ));
                     }
                 }
                 // indicizzazione di stringa: `s[i]` → il carattere come stringa di 1
                 if self.type_of(target, &self.cur_types.clone()).as_deref() == Some("string") {
                     return Ok(format!(
-                        "({}).chars().nth(({}) as usize).map(|__c| __c.to_string()).unwrap_or_default()",
+                        "__lx_char(&({}), {})",
                         self.expr(target)?,
                         self.expr(index)?
                     ));
                 }
                 Ok(format!(
-                    "{}[({}) as usize].clone()",
+                    "{{ let __v = &({}); __v[__lx_idx({}, __v.len())].clone() }}",
                     self.expr(target)?,
                     self.expr(index)?
                 ))
@@ -2800,7 +2896,7 @@ impl Codegen {
                             // numero -> numero: cast diretto
                             Some("int") | Some("float") => format!("(({}) as {})", e, rust_ty),
                             // stringa (o tipo non deducibile): parsing, 0 se non valido
-                            _ => format!("({}).parse::<{}>().unwrap_or({})", e, rust_ty, default),
+                            _ => format!("({}).trim().parse::<{}>().unwrap_or({})", e, rust_ty, default),
                         });
                     }
                     if name == "abs" {
@@ -2812,6 +2908,17 @@ impl Codegen {
                     if name == "min" || name == "max" {
                         if args.len() != 2 {
                             return Err(LogyxError::new(format!("{name} accetta due argomenti")));
+                        }
+                        let ct = self.cur_types.clone();
+                        let (ta, tb) = (self.type_of(&args[0], &ct), self.type_of(&args[1], &ct));
+                        if ta.as_deref() == Some("float") || tb.as_deref() == Some("float") {
+                            // int e float misti: si confronta (e si restituisce) come float
+                            return Ok(format!(
+                                "(({}) as f64).{}(({}) as f64)",
+                                self.expr(&args[0])?,
+                                name,
+                                self.expr(&args[1])?
+                            ));
                         }
                         return Ok(format!(
                             "({}).{}({})",
@@ -2951,8 +3058,19 @@ impl Codegen {
                                 "pow accetta due argomenti: pow(base, esponente)",
                             ));
                         }
+                        // float → powf; interi → potenza verificata (overflow, esponente negativo)
+                        let ct = self.cur_types.clone();
+                        if self.type_of(&args[0], &ct).as_deref() == Some("float")
+                            || self.type_of(&args[1], &ct).as_deref() == Some("float")
+                        {
+                            return Ok(format!(
+                                "(({}) as f64).powf(({}) as f64)",
+                                self.expr(&args[0])?,
+                                self.expr(&args[1])?
+                            ));
+                        }
                         return Ok(format!(
-                            "({}).pow(({}) as u32)",
+                            "__lx_pow({}, {})",
                             self.expr(&args[0])?,
                             self.expr(&args[1])?
                         ));
@@ -3020,7 +3138,7 @@ impl Codegen {
                             ));
                         }
                         return Ok(format!(
-                            "({})[({}) as usize..({}) as usize].to_vec()",
+                            "__lx_slice(&({}), {}, {})",
                             self.expr(&args[0])?,
                             self.expr(&args[1])?,
                             self.expr(&args[2])?
@@ -3065,12 +3183,12 @@ impl Codegen {
                                 "substring accetta tre argomenti: substring(stringa, inizio, fine)",
                             ));
                         }
-                        // indici in CARATTERI (non byte): niente panico su testo UTF-8
+                        // indici in CARATTERI (non byte), limiti riportati nell'intervallo valido
                         return Ok(format!(
-                            "{{ let (__a, __b) = (({}) as usize, ({}) as usize); ({}).chars().skip(__a).take(__b.saturating_sub(__a)).collect::<String>() }}",
+                            "__lx_substr(&({}), {}, {})",
+                            self.expr(&args[0])?,
                             self.expr(&args[1])?,
-                            self.expr(&args[2])?,
-                            self.expr(&args[0])?
+                            self.expr(&args[2])?
                         ));
                     }
                     if name == "split" {
@@ -3079,8 +3197,9 @@ impl Codegen {
                                 "split accetta due argomenti: split(stringa, separatore)",
                             ));
                         }
+                        // separatore vuoto → lista dei caratteri
                         return Ok(format!(
-                            "({}).split(({}).as_str()).map(|x| x.to_string()).collect::<Vec<String>>()",
+                            "__lx_split(&({}), &({}))",
                             self.expr(&args[0])?,
                             self.expr(&args[1])?
                         ));

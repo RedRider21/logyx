@@ -280,6 +280,26 @@ tipo collezione/tupla nel backend tipizzato. Esempio <code>examples/native_globa
 <li><code>+</code> fra stringhe (o stringa e numero) concatena.</li>
 <li>Assegnazione composta: <code>+=  -=  *=  /=  %=</code> — per esempio <code>x += 1</code> equivale a <code>x = x + 1</code>.</li>
 </ul>
+<h3 id="numeri-ed-errori-di-esecuzione-le-regole-uguali-in-interprete-e-compilato">Numeri ed errori di esecuzione: le regole (uguali in interprete e compilato)</h3>
+<ul>
+<li><strong>Interi a 64 bit verificati</strong>: un risultato fuori da −9223372036854775808…9223372036854775807 non
+  "ricomincia da capo" in silenzio ma ferma il programma con <code>Errore: overflow intero</code> (vale per <code>+ - *</code>,
+  <code>**</code>, <code>abs</code>, il meno unario). Fra interi <code>/</code> tronca verso zero, <code>%</code> ha il segno del dividendo; dividere
+  (o fare il resto) per zero dà <code>Errore: divisione per zero</code> / <code>Errore: modulo per zero</code>.</li>
+<li><strong>Potenza intera</strong>: <code>**</code> e <code>pow</code> fra interi vogliono un esponente ≥ 0 (altrimenti errore: per le frazioni
+  usa un float, <code>2.0 ** -1</code> = <code>0.5</code>). <strong>Scorrimenti</strong> <code>&lt;&lt;</code>/<code>&gt;&gt;</code>: da 0 a 63 posizioni, su 64 bit in
+  complemento a due.</li>
+<li><strong>Float IEEE 754</strong> (come Go, Rust, Java, JavaScript): <code>1.0 / 0.0</code> = <code>inf</code>, <code>-1.0 / 0.0</code> = <code>-inf</code>,
+  <code>0.0 / 0.0</code> = <code>NaN</code>, <code>sqrt(-1.0)</code> = <code>NaN</code>, <code>log(0.0)</code> = <code>-inf</code>. Si stampano senza notazione esponenziale
+  (<code>0.0000001</code>) e senza <code>.0</code> finale se interi (<code>2.0</code> → <code>2</code>).</li>
+<li><strong>Indici</strong>: da 0 a <code>len - 1</code> per liste e stringhe; negativo od oltre la fine → <code>Errore: indice fuori dai
+  limiti: 5 (lunghezza 3)</code>. Chiave di mappa assente → <code>Errore: chiave non presente: …</code> (usa <code>has</code>).
+  <code>substring</code> e <code>slice</code> invece sono <strong>tolleranti</strong>: limiti riportati nell'intervallo valido.</li>
+<li><strong>Formato degli errori</strong>: sempre <code>Errore: &lt;motivo&gt;</code> su stderr e codice d'uscita 1, con l'interprete come
+  con il binario compilato (mai la traccia interna di Python o di Rust). In un <strong>server</strong> un errore in una
+  route non ferma il servizio: la richiesta riceve <code>500 errore interno</code> e l'errore viene registrato.</li>
+</ul>
+<p>Queste regole sono verificate dal test <code>tests/limiti.sh</code> (39 casi limite nei tre backend).</p>
 <h2 id="5-controllo-di-flusso">5. Controllo di flusso ✅</h2>
 <pre><code>if x &gt; 0 { ... } else if x == 0 { ... } else { ... }
 while x &gt; 0 { x = x - 1 }

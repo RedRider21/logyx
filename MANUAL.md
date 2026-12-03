@@ -126,6 +126,27 @@ tipo collezione/tupla nel backend tipizzato. Esempio `examples/native_globals.lo
 - `+` fra stringhe (o stringa e numero) concatena.
 - Assegnazione composta: `+=  -=  *=  /=  %=` — per esempio `x += 1` equivale a `x = x + 1`.
 
+### Numeri ed errori di esecuzione: le regole (uguali in interprete e compilato)
+
+- **Interi a 64 bit verificati**: un risultato fuori da −9223372036854775808…9223372036854775807 non
+  "ricomincia da capo" in silenzio ma ferma il programma con `Errore: overflow intero` (vale per `+ - *`,
+  `**`, `abs`, il meno unario). Fra interi `/` tronca verso zero, `%` ha il segno del dividendo; dividere
+  (o fare il resto) per zero dà `Errore: divisione per zero` / `Errore: modulo per zero`.
+- **Potenza intera**: `**` e `pow` fra interi vogliono un esponente ≥ 0 (altrimenti errore: per le frazioni
+  usa un float, `2.0 ** -1` = `0.5`). **Scorrimenti** `<<`/`>>`: da 0 a 63 posizioni, su 64 bit in
+  complemento a due.
+- **Float IEEE 754** (come Go, Rust, Java, JavaScript): `1.0 / 0.0` = `inf`, `-1.0 / 0.0` = `-inf`,
+  `0.0 / 0.0` = `NaN`, `sqrt(-1.0)` = `NaN`, `log(0.0)` = `-inf`. Si stampano senza notazione esponenziale
+  (`0.0000001`) e senza `.0` finale se interi (`2.0` → `2`).
+- **Indici**: da 0 a `len - 1` per liste e stringhe; negativo od oltre la fine → `Errore: indice fuori dai
+  limiti: 5 (lunghezza 3)`. Chiave di mappa assente → `Errore: chiave non presente: …` (usa `has`).
+  `substring` e `slice` invece sono **tolleranti**: limiti riportati nell'intervallo valido.
+- **Formato degli errori**: sempre `Errore: <motivo>` su stderr e codice d'uscita 1, con l'interprete come
+  con il binario compilato (mai la traccia interna di Python o di Rust). In un **server** un errore in una
+  route non ferma il servizio: la richiesta riceve `500 errore interno` e l'errore viene registrato.
+
+Queste regole sono verificate dal test `tests/limiti.sh` (39 casi limite nei tre backend).
+
 ## 5. Controllo di flusso ✅
 
 ```

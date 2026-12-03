@@ -107,13 +107,16 @@ def cmd_build(path):
             binp = base + "_bin"
             if not os.path.dirname(binp):
                 binp = "./" + binp  # senza cartella verrebbe cercato nel PATH
-            comp = subprocess.run(["rustc", "-O", out_rs, "-o", binp], capture_output=True, text=True)
+            # overflow-checks sempre: gli interi di Logyx sono verificati in ogni build
+            comp = subprocess.run(["rustc", "-O", "-C", "overflow-checks=on", out_rs, "-o", binp],
+                                  capture_output=True, text=True)
             if comp.returncode != 0:
                 print("rustc ha segnalato errori:\n" + comp.stderr, file=sys.stderr)
                 return 1
             print("──── esecuzione del binario nativo ────")
             run = subprocess.run([binp], capture_output=True, text=True)
             sys.stdout.write(run.stdout)
+            sys.stderr.write(run.stderr)
             return run.returncode
         print("──── rustc non installato ────")
         print(f"Per compilare dove Rust e' presente:  rustc -O {out_rs} -o app && ./app")
@@ -125,7 +128,7 @@ def cmd_build(path):
     toml = '[package]\nname = "logyxprog"\nversion = "0.0.1"\nedition = "2021"\n\n[dependencies]\n'
     for k in sorted(deps):
         toml += f"{k} = {deps[k]}\n"
-    toml += '\n[[bin]]\nname = "logyxprog"\npath = "src/main.rs"\n\n[profile.release]\nopt-level = 3\n'
+    toml += '\n[[bin]]\nname = "logyxprog"\npath = "src/main.rs"\n\n[profile.release]\nopt-level = 3\noverflow-checks = true\n'
     with open(os.path.join(cdir, "Cargo.toml"), "w", encoding="utf-8") as f:
         f.write(toml)
     with open(os.path.join(cdir, "src", "main.rs"), "w", encoding="utf-8") as f:
@@ -172,6 +175,12 @@ def main(argv):
         return 1
     except OSError as e:
         print(f"Errore: {e}", file=sys.stderr)
+        return 1
+    except RecursionError:
+        print("Errore: ricorsione troppo profonda", file=sys.stderr)
+        return 1
+    except Exception as e:  # mai una traccia di Python: errore nel formato di Logyx
+        print(f"Errore: errore interno: {e}", file=sys.stderr)
         return 1
 
 
