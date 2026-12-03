@@ -77,6 +77,12 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **PROSSIMO (concordato con la scaletta, 2026-12-04): blocco "Facilità d'uso"** della ROADMAP — 3
+> trappole verificate (funzionano nell'interprete, NON nel compilato): (1) funzione che modifica una
+> lista ricevuta → collezioni per RIFERIMENTO (`&mut`/`&` nel nativo); (2) `1 + 2.5` → promozione
+> int→float; (3) `fn eco(x)` senza tipo → inferenza dei parametri anche dagli argomenti delle chiamate.
+> Poi errori sempre di Logyx, metodi/interfacce, concorrenza, generici… Cyber: quando lo dice l'utente.
+>
 > **2026-12-04 — AUDIT PARTE 4 (completezza) FATTA → AUDIT DEI COMANDI COMPLETATO.**
 > - Letterali: `1e21`/`2.5e-3`, `0xFF`/`0b1010`/`0o17`, separatori `_` (3 lexer + lexer Logyx; cifre
 >   solo ASCII nel lexer Python); intero/float fuori range = errore lessicale (prima logyxc andava in
