@@ -77,6 +77,23 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **2026-12-04 — AUDIT PARTE 4 (completezza) FATTA → AUDIT DEI COMANDI COMPLETATO.**
+> - Letterali: `1e21`/`2.5e-3`, `0xFF`/`0b1010`/`0o17`, separatori `_` (3 lexer + lexer Logyx; cifre
+>   solo ASCII nel lexer Python); intero/float fuori range = errore lessicale (prima logyxc andava in
+>   crash con `9999999999999999999`). `debug_float` del self-hosting emula il Debug di f64 (esponente
+>   da 1e16 in su o sotto 1e-4).
+> - 40 comandi nuovi nei 3 backend: stringhe (`repeat reverse trim_start trim_end last_index_of count
+>   pad_left pad_right ord chr fixed`), `to_int`/`to_float` fallibili, liste (`pop insert index_of
+>   count any all min/max(lista) range(a,b,passo)`), mappe/insiemi (`get remove(mappa) union intersect
+>   difference`), matematica (`asin acos atan atan2 hypot trunc sign clamp random_int is_nan is_inf`),
+>   sistema/file (`exit eprint sleep clock_ms assert append_file delete_file make_dir delete_dir`(solo
+>   vuote) `is_dir list_dir`). Compilatore: `extra_ret`/`extra_params`/`extra_builtin` (+ helper in
+>   RT_HELPER); transpiler: `_extra_ret`/`_EXTRA_PARAMS`/`_extra_builtin`; interprete:
+>   `_install_dotazione`. Una funzione del programma con lo stesso nome ha la precedenza.
+> - Bug di "mossa" corretti: ternario e letterali (lista/mappa/insieme) ora copiano le variabili.
+> - Test: conformance 78/78 (+ native_dotazione, native_file2, native_letterali), limiti 59/59,
+>   riferimento 105/105 (22 voci nuove), selfhost 87+/87+.
+>
 > **2026-12-03/04 — AUDIT PARTE 3 (casi limite) FATTA + PIANO "PRIMO PIANO":**
 > - Semantica comune nei 3 backend: interi 64 bit **verificati** (overflow/`/0`/`%0`/shift fuori 0..63/
 >   `**` con esponente negativo → errore), float **IEEE** (inf/-inf/NaN, `%` float = fmod), stampa float

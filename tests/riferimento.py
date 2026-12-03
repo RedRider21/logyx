@@ -23,6 +23,9 @@ ESCLUSE = {
     "now": "dipende dall'orologio",
     "args": "dipende dalla riga di comando",
     "env": "dipende dall'ambiente",
+    "random_int": "valore casuale",
+    "eprint": "scrive sullo stderr (verificato da tests/limiti.sh)",
+    "exit / sleep / clock_ms": "tempi ed uscita dal programma (verificati a parte)",
 }
 
 

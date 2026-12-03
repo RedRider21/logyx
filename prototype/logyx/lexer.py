@@ -5,6 +5,12 @@ from .tokens import Token, T, KEYWORDS
 from .errors import LogyxError
 
 
+
+# Cifre ASCII (come Rust: niente cifre di altri alfabeti) e limiti dei letterali.
+_DIGITS = "0123456789"
+_BASE_DIGITS = {16: "0123456789abcdefABCDEF", 2: "01", 8: "01234567"}
+_I64_MAX = 2 ** 63 - 1
+
 class Lexer:
     """Trasforma il sorgente in una lista di token.
 
@@ -65,7 +71,7 @@ class Lexer:
             if c == '"':
                 self._string()
                 continue
-            if c.isdigit():
+            if c in _DIGITS:
                 self._number()
                 continue
             if c.isalpha() or c == "_":
@@ -75,22 +81,56 @@ class Lexer:
         self.tokens.append(Token(T.EOF, None, self.line, self.col))
         return self.tokens
 
+    def _digits(self, cifre):
+        """Cifre (della base data) con separatori `_` ammessi solo fra due cifre."""
+        out = []
+        while self.peek() and (self.peek() in cifre
+                               or (self.peek() == "_" and out and self.peek(1) and self.peek(1) in cifre)):
+            c = self.advance()
+            if c != "_":
+                out.append(c)
+        return "".join(out)
+
     def _number(self):
         sl, sc = self.line, self.col
-        start = self.i
-        while self.peek().isdigit():
+        # interi in base 16 / 2 / 8: 0xFF, 0b1010, 0o17
+        if self.peek() == "0" and self.peek(1) in ("x", "X", "b", "B", "o", "O") and self.peek(1):
+            base = {"x": 16, "b": 2, "o": 8}[self.peek(1).lower()]
             self.advance()
+            self.advance()
+            cifre = self._digits(_BASE_DIGITS[base])
+            if not cifre:
+                self.error("numero senza cifre dopo il prefisso")
+            v = int(cifre, base)
+            if v > _I64_MAX:
+                self.error("numero intero troppo grande (massimo 9223372036854775807)")
+            self.tokens.append(Token(T.INT, v, sl, sc))
+            return
+        text = self._digits(_DIGITS)
         is_float = False
-        if self.peek() == "." and self.peek(1).isdigit():
+        if self.peek() == "." and self.peek(1) and self.peek(1) in _DIGITS:
             is_float = True
             self.advance()
-            while self.peek().isdigit():
-                self.advance()
-        text = self.src[start:self.i]
+            text += "." + self._digits(_DIGITS)
+        # esponente: 1e21, 2.5e-3, 6.02E+23
+        if self.peek() in ("e", "E") and self.peek() and (
+                (self.peek(1) and self.peek(1) in _DIGITS)
+                or (self.peek(1) in ("+", "-") and self.peek(2) and self.peek(2) in _DIGITS)):
+            is_float = True
+            text += self.advance()
+            if self.peek() in ("+", "-"):
+                text += self.advance()
+            text += self._digits(_DIGITS)
         if is_float:
-            self.tokens.append(Token(T.FLOAT, float(text), sl, sc))
+            v = float(text)
+            if v == float("inf"):
+                self.error("numero decimale troppo grande")
+            self.tokens.append(Token(T.FLOAT, v, sl, sc))
         else:
-            self.tokens.append(Token(T.INT, int(text), sl, sc))
+            v = int(text)
+            if v > _I64_MAX:
+                self.error("numero intero troppo grande (massimo 9223372036854775807)")
+            self.tokens.append(Token(T.INT, v, sl, sc))
 
     def _ident(self):
         sl, sc = self.line, self.col

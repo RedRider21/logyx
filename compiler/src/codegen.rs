@@ -103,6 +103,7 @@ fn __lx_panic_msg(p: &(dyn std::any::Any + Send)) -> String {
 }
 #[allow(dead_code)]
 fn __lx_hook_exit() {
+    let _ = __LX_T0.set(std::time::Instant::now());
     std::panic::set_hook(Box::new(|info| {
         eprintln!("Errore: {}", __lx_panic_msg(info.payload()));
         std::process::exit(1);
@@ -143,6 +144,103 @@ fn __lx_pow(b: i64, e: i64) -> i64 {
 fn __lx_split(s: &str, sep: &str) -> Vec<String> {
     if sep.is_empty() { return s.chars().map(|c| c.to_string()).collect(); }
     s.split(sep).map(|x| x.to_string()).collect()
+}
+#[allow(dead_code)]
+static __LX_T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+#[allow(dead_code)]
+fn __lx_clock_ms() -> i64 { __LX_T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64 }
+#[allow(dead_code)]
+fn __lx_range(a: i64, b: i64, s: i64) -> Vec<i64> {
+    if s == 0 { __lx_fail("range: il passo non può essere zero".to_string()) }
+    let mut v = Vec::new();
+    let mut i = a;
+    if s > 0 { while i < b { v.push(i); i += s; } } else { while i > b { v.push(i); i += s; } }
+    v
+}
+#[allow(dead_code)]
+fn __lx_pad(s: &str, n: i64, c: &str, left: bool) -> String {
+    let ch = c.chars().next().unwrap_or(' ');
+    let len = s.chars().count() as i64;
+    if n <= len { return s.to_string(); }
+    let fill: String = std::iter::repeat(ch).take((n - len) as usize).collect();
+    if left { format!("{}{}", fill, s) } else { format!("{}{}", s, fill) }
+}
+#[allow(dead_code)]
+fn __lx_last_index_of(s: &str, sub: &str) -> i64 {
+    match s.rfind(sub) { Some(i) => s[..i].chars().count() as i64, None => -1 }
+}
+#[allow(dead_code)]
+fn __lx_ord(s: &str) -> i64 {
+    match s.chars().next() { Some(c) => c as i64, None => __lx_fail("ord: stringa vuota".to_string()) }
+}
+#[allow(dead_code)]
+fn __lx_chr(n: i64) -> String {
+    if n < 0 || n > 0x10FFFF { __lx_fail(format!("chr: codice non valido: {}", n)) }
+    match char::from_u32(n as u32) { Some(c) => c.to_string(), None => __lx_fail(format!("chr: codice non valido: {}", n)) }
+}
+#[allow(dead_code)]
+fn __lx_fixed(x: f64, n: i64) -> String {
+    if !x.is_finite() { return format!("{}", x); }
+    format!("{:.*}", if n < 0 { 0 } else { n as usize }, x)
+}
+#[allow(dead_code)]
+fn __lx_to_int(s: &str) -> Result<i64, String> {
+    s.trim().parse::<i64>().map_err(|_| format!("non è un numero intero valido: \"{}\"", s))
+}
+#[allow(dead_code)]
+fn __lx_to_float(s: &str) -> Result<f64, String> {
+    s.trim().parse::<f64>().map_err(|_| format!("non è un numero valido: \"{}\"", s))
+}
+#[allow(dead_code)]
+fn __lx_pop<T>(v: &mut Vec<T>) -> T {
+    match v.pop() { Some(x) => x, None => __lx_fail("pop: lista vuota".to_string()) }
+}
+#[allow(dead_code)]
+fn __lx_insert<T>(v: &mut Vec<T>, i: i64, x: T) {
+    if i < 0 || (i as u64) > v.len() as u64 { __lx_fail(format!("indice fuori dai limiti: {} (lunghezza {})", i, v.len())) }
+    v.insert(i as usize, x);
+}
+#[allow(dead_code)]
+fn __lx_index_of<T: PartialEq>(v: &[T], x: &T) -> i64 { v.iter().position(|e| e == x).map(|i| i as i64).unwrap_or(-1) }
+#[allow(dead_code)]
+fn __lx_count<T: PartialEq>(v: &[T], x: &T) -> i64 { v.iter().filter(|e| *e == x).count() as i64 }
+#[allow(dead_code)]
+fn __lx_min_of<T: PartialOrd + Clone>(v: &[T]) -> T {
+    if v.is_empty() { __lx_fail("min: lista vuota".to_string()) }
+    let mut m = v[0].clone();
+    for e in v { if *e < m { m = e.clone(); } }
+    m
+}
+#[allow(dead_code)]
+fn __lx_max_of<T: PartialOrd + Clone>(v: &[T]) -> T {
+    if v.is_empty() { __lx_fail("max: lista vuota".to_string()) }
+    let mut m = v[0].clone();
+    for e in v { if *e > m { m = e.clone(); } }
+    m
+}
+#[allow(dead_code)]
+fn __lx_clampv<T: PartialOrd>(x: T, lo: T, hi: T) -> T {
+    if lo > hi { __lx_fail("clamp: il minimo è maggiore del massimo".to_string()) }
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+#[allow(dead_code)]
+fn __lx_signf(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x } }
+#[allow(dead_code)]
+fn __lx_append_file(p: &str, s: &str) -> bool {
+    use std::io::Write;
+    match std::fs::OpenOptions::new().append(true).create(true).open(p) {
+        Ok(mut f) => f.write_all(s.as_bytes()).is_ok(),
+        Err(_) => false,
+    }
+}
+#[allow(dead_code)]
+fn __lx_list_dir(p: &str) -> Vec<String> {
+    let mut v: Vec<String> = match std::fs::read_dir(p) {
+        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect(),
+        Err(_) => Vec::new(),
+    };
+    v.sort();
+    v
 }"#;
 
 const SHOW_HELPER: &str = r#"trait LxShow { fn lx(&self) -> String; }
@@ -334,6 +432,12 @@ fn value_kind(e: &Expr) -> Option<&'static str> {
         Expr::Comprehension { .. } => Some("list"),
         Expr::Map(_) => Some("map"),
         Expr::Set(_) => Some("set"),
+        // builtin che restituiscono un insieme o una lista
+        Expr::Call { callee, .. } => match &**callee {
+            Expr::Ident(n) if matches!(n.as_str(), "union" | "intersect" | "difference") => Some("set"),
+            Expr::Ident(n) if matches!(n.as_str(), "range" | "list_dir") => Some("list"),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1027,6 +1131,11 @@ impl Codegen {
                     }
                 }
                 if let Expr::Ident(name) = &**callee {
+                    if !self.is_user_fn(name) {
+                        if let Some(t) = self.extra_ret(name, args, ptypes) {
+                            return Some(t);
+                        }
+                    }
                     if name == "str" {
                         return Some("string".into());
                     }
@@ -1417,6 +1526,18 @@ impl Codegen {
         ev: &mut HashMap<String, HashSet<String>>,
     ) {
         if let Expr::Ident(name) = callee {
+            if let Some(tags) = Self::extra_params(name) {
+                if !self.is_user_fn(name) {
+                    for (a, t) in args.iter().zip(tags.iter()) {
+                        if let Expr::Ident(n) = a {
+                            if let Some(set) = ev.get_mut(n) {
+                                set.insert((*t).to_string());
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
             if name == "range" {
                 for a in args {
                     if let Expr::Ident(n) = a {
@@ -2283,6 +2404,10 @@ impl Codegen {
         if self.kinds.get(&name).map(|s| s.as_str()) == Some("set") {
             return Ok(format!("{}.remove(&({}));", name, self.expr(&args[1])?));
         }
+        // mappa → rimozione della chiave (nessun errore se assente)
+        if self.kinds.get(&name).map(|s| s.as_str()) == Some("map") {
+            return Ok(format!("{}.remove(&({}));", name, self.arg(&args[1])?));
+        }
         Ok(format!("{{ let __i = __lx_idx({}, {}.len()); {}.remove(__i); }}", self.expr(&args[1])?, name, name))
     }
 
@@ -2533,6 +2658,272 @@ impl Codegen {
     /// Genera una closure Rust da un argomento funzione: una lambda `|a,b| expr`
     /// oppure il nome di una funzione. I parametri sono legati a valori clonati,
     /// così il corpo lavora sempre su valori (gestisce anche il `&T` di `filter`).
+    // --- builtin aggiunti con l'audit di completezza (2026-12) ---
+
+    /// Il nome è una funzione definita dal programma (che ha la precedenza sui builtin)?
+    fn is_user_fn(&self, name: &str) -> bool {
+        self.ptype.contains_key(name)
+    }
+
+    /// Tipo del risultato di un builtin nuovo (None se non è uno di questi o non è deducibile).
+    fn extra_ret(&self, name: &str, args: &[Expr], pt: &HashMap<String, Option<String>>) -> Option<String> {
+        let a0 = || args.first().and_then(|a| self.type_of(a, pt));
+        let t = match name {
+            "repeat" | "trim_start" | "trim_end" | "pad_left" | "pad_right" | "chr" | "fixed" => "string",
+            "last_index_of" | "ord" | "random_int" | "trunc" | "clock_ms" | "to_int" => "int",
+            "asin" | "acos" | "atan" | "atan2" | "hypot" | "to_float" => "float",
+            "any" | "all" | "is_nan" | "is_inf" | "append_file" | "delete_file" | "delete_dir" | "make_dir"
+            | "is_dir" => "bool",
+            "list_dir" => "[string]",
+            "range" => "[int]",
+            "count" => "int",
+            "index_of" if args.len() == 2 => "int",
+            "reverse" | "sign" | "clamp" | "union" | "intersect" | "difference" => return a0(),
+            "min" | "max" if args.len() == 1 => {
+                return a0().as_deref().and_then(list_inner).map(|x| x.to_string());
+            }
+            "pop" => return a0().as_deref().and_then(list_inner).map(|x| x.to_string()),
+            "get" => {
+                if let Some(Expr::Ident(n)) = args.first() {
+                    if let Some((_, v)) = self.map_val.get(n) {
+                        return Some(v.clone());
+                    }
+                }
+                return a0().as_deref().and_then(map_inner).map(|(_, v)| v.to_string());
+            }
+            _ => return None,
+        };
+        Some(t.to_string())
+    }
+
+    /// Tipi attesi dagli argomenti dei builtin nuovi (per dedurre i tipi dei parametri).
+    fn extra_params(name: &str) -> Option<&'static [&'static str]> {
+        Some(match name {
+            "repeat" => &["string", "int"],
+            "trim_start" | "trim_end" | "ord" | "to_int" | "to_float" | "delete_file" | "delete_dir"
+            | "make_dir" | "is_dir" | "list_dir" => &["string"],
+            "last_index_of" | "append_file" => &["string", "string"],
+            "pad_left" | "pad_right" => &["string", "int", "string"],
+            "chr" | "sleep" | "exit" => &["int"],
+            "fixed" => &["num", "int"],
+            "asin" | "acos" | "atan" | "trunc" | "is_nan" | "is_inf" => &["num"],
+            "atan2" | "hypot" => &["num", "num"],
+            "random_int" => &["int", "int"],
+            "assert" => &["bool", "string"],
+            _ => return None,
+        })
+    }
+
+    /// Codice Rust di un builtin nuovo; None se il nome non è uno di questi.
+    fn extra_builtin(&mut self, name: &str, args: &[Expr]) -> Option<R<String>> {
+        let ct = self.cur_types.clone();
+        let t0 = args.first().and_then(|a| self.type_of(a, &ct));
+        let is_list0 = t0.as_deref().map_or(false, |t| list_inner(t).is_some())
+            || matches!(args.first(), Some(Expr::Ident(n)) if self.kinds.get(n).map(|s| s.as_str()) == Some("list"))
+            || matches!(args.first(), Some(Expr::List(_)) | Some(Expr::Comprehension { .. }));
+        let arity = |n: usize, firma: &str| -> R<()> {
+            if args.len() != n {
+                return Err(LogyxError::new(format!("{} accetta {} argomento/i: {}", name, n, firma)));
+            }
+            Ok(())
+        };
+        // nomi già esistenti con significato nuovo solo in certe forme
+        match name {
+            "index_of" if !is_list0 => return None,
+            "min" | "max" if args.len() != 1 => return None,
+            "range" if args.len() != 3 => return None,
+            _ => {}
+        }
+        let r = (|| -> R<String> {
+            Ok(match name {
+                "repeat" => {
+                    arity(2, "repeat(stringa, volte)")?;
+                    let n = self.expr(&args[1])?;
+                    format!("({}).repeat(if ({n}) < 0 {{ 0 }} else {{ ({n}) as usize }})", self.expr(&args[0])?)
+                }
+                "reverse" => {
+                    arity(1, "reverse(stringa o lista)")?;
+                    if t0.as_deref() == Some("string") {
+                        format!("({}).chars().rev().collect::<String>()", self.expr(&args[0])?)
+                    } else {
+                        format!("{{ let mut __r = ({}).clone(); __r.reverse(); __r }}", self.expr(&args[0])?)
+                    }
+                }
+                "trim_start" | "trim_end" => {
+                    arity(1, &format!("{name}(stringa)"))?;
+                    format!("({}).{}().to_string()", self.expr(&args[0])?, name)
+                }
+                "last_index_of" => {
+                    arity(2, "last_index_of(stringa, parte)")?;
+                    format!("__lx_last_index_of(&({}), &({}))", self.expr(&args[0])?, self.expr(&args[1])?)
+                }
+                "count" => {
+                    arity(2, "count(stringa o lista, valore)")?;
+                    if t0.as_deref() == Some("string") {
+                        format!("(({}).matches(({}).as_str()).count() as i64)", self.expr(&args[0])?, self.expr(&args[1])?)
+                    } else {
+                        format!("__lx_count(&({}), &({}))", self.expr(&args[0])?, self.expr(&args[1])?)
+                    }
+                }
+                "index_of" => format!("__lx_index_of(&({}), &({}))", self.expr(&args[0])?, self.expr(&args[1])?),
+                "pad_left" | "pad_right" => {
+                    arity(3, &format!("{name}(stringa, lunghezza, carattere)"))?;
+                    format!(
+                        "__lx_pad(&({}), {}, &({}), {})",
+                        self.expr(&args[0])?,
+                        self.expr(&args[1])?,
+                        self.expr(&args[2])?,
+                        name == "pad_left"
+                    )
+                }
+                "ord" => {
+                    arity(1, "ord(carattere)")?;
+                    format!("__lx_ord(&({}))", self.expr(&args[0])?)
+                }
+                "chr" => {
+                    arity(1, "chr(codice)")?;
+                    format!("__lx_chr({})", self.expr(&args[0])?)
+                }
+                "fixed" => {
+                    arity(2, "fixed(numero, decimali)")?;
+                    format!("__lx_fixed(({}) as f64, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+                }
+                "to_int" | "to_float" => {
+                    arity(1, &format!("{name}(stringa)"))?;
+                    format!("__lx_{}(&({}))", name, self.expr(&args[0])?)
+                }
+                "pop" => {
+                    arity(1, "pop(lista)")?;
+                    match &args[0] {
+                        Expr::Ident(n) => format!("__lx_pop(&mut {n})"),
+                        _ => return Err(LogyxError::new("pop richiede una variabile lista")),
+                    }
+                }
+                "insert" => {
+                    arity(3, "insert(lista, indice, valore)")?;
+                    match &args[0] {
+                        Expr::Ident(n) => format!("__lx_insert(&mut {n}, {}, {})", self.expr(&args[1])?, self.arg(&args[2])?),
+                        _ => return Err(LogyxError::new("insert richiede una variabile lista")),
+                    }
+                }
+                "any" | "all" => {
+                    arity(2, &format!("{name}(lista, funzione)"))?;
+                    let cl = self.lambda_closure(&args[1], 1, &format!("{name}(lista, funzione)"))?;
+                    format!("({}).iter().{}({})", self.expr(&args[0])?, name, cl)
+                }
+                "min" | "max" => format!("__lx_{}_of(&({}))", name, self.expr(&args[0])?),
+                "range" => format!("__lx_range({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, self.expr(&args[2])?),
+                "get" => {
+                    arity(3, "get(mappa, chiave, predefinito)")?;
+                    format!("({}).get(&({})).cloned().unwrap_or({})", self.expr(&args[0])?, self.arg(&args[1])?, self.arg(&args[2])?)
+                }
+                "union" | "intersect" | "difference" => {
+                    arity(2, &format!("{name}(insieme, insieme)"))?;
+                    let m = if name == "intersect" { "intersection" } else { name };
+                    format!(
+                        "({}).{}(&({})).cloned().collect::<std::collections::BTreeSet<_>>()",
+                        self.expr(&args[0])?,
+                        m,
+                        self.expr(&args[1])?
+                    )
+                }
+                "asin" | "acos" | "atan" => {
+                    arity(1, &format!("{name}(numero)"))?;
+                    format!("(({}) as f64).{}()", self.expr(&args[0])?, name)
+                }
+                "atan2" | "hypot" => {
+                    arity(2, &format!("{name}(a, b)"))?;
+                    format!("(({}) as f64).{}(({}) as f64)", self.expr(&args[0])?, name, self.expr(&args[1])?)
+                }
+                "trunc" => {
+                    arity(1, "trunc(numero)")?;
+                    format!("((({}) as f64).trunc() as i64)", self.expr(&args[0])?)
+                }
+                "sign" => {
+                    arity(1, "sign(numero)")?;
+                    if t0.as_deref() == Some("float") {
+                        format!("__lx_signf({})", self.expr(&args[0])?)
+                    } else {
+                        format!("({}).signum()", self.expr(&args[0])?)
+                    }
+                }
+                "clamp" => {
+                    arity(3, "clamp(valore, minimo, massimo)")?;
+                    format!("__lx_clampv({}, {}, {})", self.arg(&args[0])?, self.arg(&args[1])?, self.arg(&args[2])?)
+                }
+                "random_int" => {
+                    arity(2, "random_int(da, a)")?;
+                    self.deps.insert("rand".to_string(), "\"0.8\"".to_string());
+                    let (a, b) = (self.expr(&args[0])?, self.expr(&args[1])?);
+                    format!(
+                        "{{ let (__a, __b): (i64, i64) = ({a}, {b}); if __a > __b {{ __lx_fail(\"random_int: il primo estremo è maggiore del secondo\".to_string()) }} \
+                         (__a as i128 + (rand::random::<u64>() as i128 % (__b as i128 - __a as i128 + 1))) as i64 }}"
+                    )
+                }
+                "is_nan" | "is_inf" => {
+                    arity(1, &format!("{name}(numero)"))?;
+                    let m = if name == "is_nan" { "is_nan" } else { "is_infinite" };
+                    format!("(({}) as f64).{}()", self.expr(&args[0])?, m)
+                }
+                "exit" => {
+                    arity(1, "exit(codice)")?;
+                    format!("std::process::exit(({}) as i32)", self.expr(&args[0])?)
+                }
+                "eprint" => {
+                    arity(1, "eprint(valore)")?;
+                    format!("eprintln!(\"{{}}\", {})", self.show(&args[0])?)
+                }
+                "sleep" => {
+                    arity(1, "sleep(millisecondi)")?;
+                    let n = self.expr(&args[0])?;
+                    format!("std::thread::sleep(std::time::Duration::from_millis(if ({n}) < 0 {{ 0 }} else {{ ({n}) as u64 }}))")
+                }
+                "clock_ms" => {
+                    arity(0, "clock_ms()")?;
+                    "__lx_clock_ms()".to_string()
+                }
+                "assert" => {
+                    arity(2, "assert(condizione, messaggio)")?;
+                    format!(
+                        "if !({}) {{ __lx_fail(format!(\"asserzione fallita: {{}}\", {})) }}",
+                        self.expr(&args[0])?,
+                        self.expr(&args[1])?
+                    )
+                }
+                "append_file" => {
+                    arity(2, "append_file(percorso, testo)")?;
+                    format!("__lx_append_file(&({}), &({}))", self.expr(&args[0])?, self.expr(&args[1])?)
+                }
+                "delete_file" => {
+                    arity(1, "delete_file(percorso)")?;
+                    format!("std::fs::remove_file(&({})).is_ok()", self.expr(&args[0])?)
+                }
+                "delete_dir" => {
+                    // solo cartelle VUOTE: nessuna cancellazione ricorsiva (sicurezza)
+                    arity(1, "delete_dir(percorso)")?;
+                    format!("std::fs::remove_dir(&({})).is_ok()", self.expr(&args[0])?)
+                }
+                "make_dir" => {
+                    arity(1, "make_dir(percorso)")?;
+                    format!("std::fs::create_dir_all(&({})).is_ok()", self.expr(&args[0])?)
+                }
+                "is_dir" => {
+                    arity(1, "is_dir(percorso)")?;
+                    format!("std::path::Path::new(&({})).is_dir()", self.expr(&args[0])?)
+                }
+                "list_dir" => {
+                    arity(1, "list_dir(percorso)")?;
+                    format!("__lx_list_dir(&({}))", self.expr(&args[0])?)
+                }
+                _ => return Err(LogyxError::new("__non_mio__")),
+            })
+        })();
+        match r {
+            Err(e) if e.to_string().contains("__non_mio__") => None,
+            other => Some(other),
+        }
+    }
+
     fn lambda_closure(&mut self, arg: &Expr, arity: usize, usage: &str) -> R<String> {
         let base = usage.split('(').next().unwrap_or(usage);
         let (names, body) = match arg {
@@ -2697,7 +3088,7 @@ impl Codegen {
                 }
                 let mut parts = Vec::new();
                 for x in els {
-                    parts.push(self.expr(x)?);
+                    parts.push(self.arg(x)?); // da variabile: copia, non "muove"
                 }
                 Ok(format!("vec![{}]", parts.join(", ")))
             }
@@ -2718,7 +3109,7 @@ impl Codegen {
                 self.tmp += 1;
                 let mut inserts = String::new();
                 for (k, v) in ps {
-                    inserts += &format!("{name}.insert({}, {}); ", self.expr(k)?, self.expr(v)?);
+                    inserts += &format!("{name}.insert({}, {}); ", self.arg(k)?, self.arg(v)?);
                 }
                 Ok(format!(
                     "{{ let mut {name} = std::collections::HashMap::new(); {inserts}{name} }}"
@@ -2735,7 +3126,7 @@ impl Codegen {
                 self.tmp += 1;
                 let mut inserts = String::new();
                 for x in els {
-                    inserts += &format!("{name}.insert({}); ", self.expr(x)?);
+                    inserts += &format!("{name}.insert({}); ", self.arg(x)?);
                 }
                 Ok(format!(
                     "{{ let mut {name} = std::collections::BTreeSet::new(); {inserts}{name} }}"
@@ -2769,11 +3160,12 @@ impl Codegen {
                     var, iter_rust, push
                 ))
             }
+            // i rami presi da una variabile si copiano (altrimenti la sorgente verrebbe "mossa")
             Expr::Ternary { cond, then, els } => Ok(format!(
                 "(if ({}) {{ {} }} else {{ {} }})",
                 self.expr(cond)?,
-                self.expr(then)?,
-                self.expr(els)?
+                self.arg(then)?,
+                self.arg(els)?
             )),
             Expr::In { item, coll } => {
                 let coll_ty = self.type_of(coll, &self.cur_types.clone());
@@ -2852,6 +3244,13 @@ impl Codegen {
                     }
                 }
                 if let Expr::Ident(name) = &**callee {
+                    // builtin aggiunti con l'audit di completezza (una funzione del
+                    // programma con lo stesso nome ha la precedenza)
+                    if !self.is_user_fn(name) {
+                        if let Some(r) = self.extra_builtin(name, args) {
+                            return r;
+                        }
+                    }
                     if name == "print" {
                         return Err(LogyxError::new(
                             "usa print come istruzione, non dentro un'espressione",

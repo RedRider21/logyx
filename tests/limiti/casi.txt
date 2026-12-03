@@ -60,3 +60,44 @@ upper_sz|print(upper("straße"))
 len_emoji|print(len("ciao😀"))
 min_mixed|print(min(1, 2.5))
 shift_big|print(1 << 70)
+pop_vuota|xs: [int] = []
+print(pop(xs))
+insert_oob|xs = [1, 2]
+insert(xs, 5, 9)
+insert_fine|xs = [1, 2]
+insert(xs, 2, 9)
+print(xs)
+chr_invalido|print(chr(1114112))
+ord_vuota|print(ord(""))
+assert_fallita|print("prima")
+assert(1 > 2, "uno non è maggiore di due")
+print("mai")
+range_passo_zero|print(range(0, 5, 0))
+clamp_invertito|print(clamp(5, 10, 0))
+min_lista_vuota|xs: [int] = []
+print(min(xs))
+exit_codice|print("esco")
+exit(3)
+print("mai")
+eprint_stderr|eprint("sullo stderr")
+print("sullo stdout")
+to_int_fuori_range|match to_int("99999999999999999999") {
+    ok v { print(v) }
+    err e { print(e) }
+}
+fixed_negativo|print(fixed(-0.005, 2))
+fixed_nan|print(fixed(0.0 / 0.0, 2))
+repeat_negativo|print("[" + repeat("ab", -2) + "]")
+pad_corto|print(pad_left("abcdef", 3, "0"))
+get_assente|m = {"a": 1}
+print(get(m, "z", -1))
+letterale_intero_grande|print(9223372036854775807 + 0)
+copia_ternario|s = "abc"
+t = len(s) > 1 ? s : "x"
+print(s + t)
+copia_letterali|s = "ab"
+xs = [s, s]
+m = {s: s}
+print(xs)
+print(m)
+print(s)

@@ -94,7 +94,7 @@ impl Lexer {
                 continue;
             }
             if c.is_ascii_digit() {
-                self.number();
+                self.number()?;
                 continue;
             }
             if c.is_alphabetic() || c == '_' {
@@ -107,26 +107,75 @@ impl Lexer {
         Ok(self.tokens)
     }
 
-    fn number(&mut self) {
-        let (sl, sc) = (self.line, self.col);
-        let start = self.i;
-        while self.peek(0).is_ascii_digit() {
-            self.advance();
+    /// Cifre della base data, con separatori `_` ammessi solo fra due cifre.
+    fn digits(&mut self, base: u32) -> String {
+        let mut out = String::new();
+        loop {
+            let c = self.peek(0);
+            if c.is_digit(base) {
+                out.push(self.advance());
+            } else if c == '_' && !out.is_empty() && self.peek(1).is_digit(base) {
+                self.advance();
+            } else {
+                break;
+            }
         }
+        out
+    }
+
+    fn number(&mut self) -> Result<(), LogyxError> {
+        let (sl, sc) = (self.line, self.col);
+        // interi in base 16 / 2 / 8: 0xFF, 0b1010, 0o17
+        if self.peek(0) == '0' && matches!(self.peek(1), 'x' | 'X' | 'b' | 'B' | 'o' | 'O') {
+            let base = match self.peek(1) {
+                'x' | 'X' => 16,
+                'b' | 'B' => 2,
+                _ => 8,
+            };
+            self.advance();
+            self.advance();
+            let cifre = self.digits(base);
+            if cifre.is_empty() {
+                return Err(self.err("numero senza cifre dopo il prefisso"));
+            }
+            let v = i64::from_str_radix(&cifre, base)
+                .map_err(|_| self.err("numero intero troppo grande (massimo 9223372036854775807)"))?;
+            self.push(TokenKind::Int(v), sl, sc);
+            return Ok(());
+        }
+        let mut text = self.digits(10);
         let mut is_float = false;
         if self.peek(0) == '.' && self.peek(1).is_ascii_digit() {
             is_float = true;
             self.advance();
-            while self.peek(0).is_ascii_digit() {
-                self.advance();
+            text.push('.');
+            text += &self.digits(10);
+        }
+        // esponente: 1e21, 2.5e-3, 6.02E+23
+        if matches!(self.peek(0), 'e' | 'E')
+            && (self.peek(1).is_ascii_digit()
+                || (matches!(self.peek(1), '+' | '-') && self.peek(2).is_ascii_digit()))
+        {
+            is_float = true;
+            text.push(self.advance());
+            if matches!(self.peek(0), '+' | '-') {
+                text.push(self.advance());
             }
+            text += &self.digits(10);
         }
-        let text: String = self.src[start..self.i].iter().collect();
         if is_float {
-            self.push(TokenKind::Float(text.parse().unwrap()), sl, sc);
+            let v: f64 = text.parse().unwrap();
+            if v.is_infinite() {
+                return Err(self.err("numero decimale troppo grande"));
+            }
+            self.push(TokenKind::Float(v), sl, sc);
         } else {
-            self.push(TokenKind::Int(text.parse().unwrap()), sl, sc);
+            let v: i64 = text
+                .parse()
+                .map_err(|_| self.err("numero intero troppo grande (massimo 9223372036854775807)"))?;
+            self.push(TokenKind::Int(v), sl, sc);
         }
+        Ok(())
     }
 
     fn ident(&mut self) -> Result<(), LogyxError> {

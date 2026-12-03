@@ -1,0 +1,21 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Letterali numerici (audit di completezza, 2026-12): notazione scientifica,
+// interi esadecimali / binari / ottali, separatori _ fra le cifre.
+
+const MAX_INT = 0x7FFF_FFFF_FFFF_FFFF    // il massimo intero (64 bit)
+
+fn main() {
+    print(1e3)                 // 1000
+    print(2.5e-3)              // 0.0025
+    print(6.02E+23 / 1e23)     // 6.02
+    print(1_000_000)           // 1000000
+    print(0xFF)                // 255
+    print(0b1010_1010)         // 170
+    print(0o755)               // 493
+    print(MAX_INT)             // 9223372036854775807
+    permessi = 0o644
+    print(permessi & 0o007)    // 4: i permessi "altri" sono solo lettura
+    print(0xFF >> 4)           // 15
+}

@@ -1,0 +1,24 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// File e cartelle (audit di completezza, 2026-12): make_dir, is_dir, append_file,
+// list_dir (nomi ordinati), delete_file, delete_dir (solo cartelle vuote).
+// L'esempio lavora in una cartella di prova e la rimuove alla fine.
+
+fn main() {
+    d = "logyx_prova_file2"
+    print(make_dir(d))                              // true
+    print(is_dir(d))                                // true
+    print(write_file(d + "/b.txt", "uno\n"))        // true
+    print(append_file(d + "/b.txt", "due\n"))       // true
+    print(append_file(d + "/a.txt", "solo\n"))      // true (crea il file)
+    print(read_file(d + "/b.txt"))                  // uno / due
+    print(list_dir(d))                              // [a.txt, b.txt]
+    print(delete_dir(d))                            // false: non è vuota
+    print(delete_file(d + "/a.txt"))                // true
+    print(delete_file(d + "/b.txt"))                // true
+    print(delete_file(d + "/b.txt"))                // false: non c'è più
+    print(delete_dir(d))                            // true
+    print(is_dir(d))                                // false
+    print(list_dir(d))                              // [] (cartella inesistente)
+}

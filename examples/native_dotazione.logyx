@@ -1,0 +1,82 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Dotazione ampliata (audit di completezza, 2026-12): stringhe, conversioni
+// sicure, liste, mappe, insiemi e matematica. Stesso risultato nei tre backend.
+
+fn somma_prezzi(righe: [string]) -> int | error {
+    tot = 0
+    for r in righe {
+        tot = tot + to_int(r)?       // una riga non numerica ferma il calcolo con l'errore
+    }
+    return tot
+}
+
+fn main() {
+    // --- stringhe ---
+    print(repeat("ab", 3))                    // ababab
+    print(reverse("Logyx"))                   // xygoL
+    print("[" + trim_start("  ciao  ") + "]") // [ciao  ]
+    print("[" + trim_end("  ciao  ") + "]")   // [  ciao]
+    print(last_index_of("a-b-c", "-"))        // 3
+    print(count("banana", "an"))              // 2
+    print(pad_left("7", 3, "0"))              // 007
+    print(pad_right("ok", 5, "."))            // ok...
+    print(ord("A"))                           // 65
+    print(chr(8364))                          // €
+    print(fixed(3.14159, 2))                  // 3.14
+    print(fixed(2, 1))                        // 2.0
+
+    // --- conversioni sicure ---
+    match to_int(" 42 ") {
+        ok v  { print("intero: {v}") }
+        err e { print(e) }
+    }
+    match to_float("abc") {
+        ok v  { print(v) }
+        err e { print("errore: {e}") }
+    }
+    match somma_prezzi(["10", "20", "x"]) {
+        ok v  { print(v) }
+        err e { print("errore: {e}") }
+    }
+
+    // --- liste ---
+    xs = [3, 1, 4, 1, 5]
+    ultimo = pop(xs)
+    print("pop: {ultimo}, resta {xs}")        // pop: 5, resta [3, 1, 4, 1]
+    insert(xs, 1, 9)
+    print(xs)                                 // [3, 9, 1, 4, 1]
+    print(reverse(xs))                        // [1, 4, 1, 9, 3]
+    print(index_of(xs, 4))                    // 3
+    print(count(xs, 1))                       // 2
+    print(any(xs, |x| x > 8))                 // true
+    print(all(xs, |x| x > 0))                 // true
+    print(min(xs))                            // 1
+    print(max(xs))                            // 9
+    print(range(10, 0, -3))                   // [10, 7, 4, 1]
+
+    // --- mappe e insiemi ---
+    eta = {"ada": 36, "linus": 54}
+    print(get(eta, "ada", 0))                 // 36
+    print(get(eta, "grace", 0))               // 0
+    remove(eta, "linus")
+    print(eta)                                // {ada: 36}
+    a = {1, 2, 3}
+    b = {2, 3, 4}
+    print(union(a, b))                        // {1, 2, 3, 4}
+    print(intersect(a, b))                    // {2, 3}
+    print(difference(a, b))                   // {1}
+
+    // --- matematica ---
+    print(fixed(atan2(1.0, 1.0) * 4.0, 5))    // 3.14159
+    print(hypot(3.0, 4.0))                    // 5
+    print(trunc(-2.7))                        // -2
+    print(sign(-7))                           // -1
+    print(sign(2.5))                          // 1
+    print(clamp(15, 0, 10))                   // 10
+    print(clamp(0.5, 0.0, 1.0))               // 0.5
+    print(is_nan(sqrt(-1.0)))                 // true
+    print(is_inf(1.0 / 0.0))                  // true
+    print(fixed(asin(1.0), 4))                // 1.5708
+}

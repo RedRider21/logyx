@@ -45,6 +45,45 @@ fn is_digit(c: string) -> bool {
 
 // Lettera: ASCII, oppure qualsiasi carattere non ASCII (accenti ecc.) — approssima
 // `char::is_alphabetic` di Rust per i sorgenti reali.
+// Base di un letterale intero dal suo prefisso: 0x → 16, 0b → 2, 0o → 8, altrimenti 10.
+fn prefisso_base(c: string, d: string) -> int {
+    if c != "0" {
+        return 10
+    }
+    if d == "x" or d == "X" { return 16 }
+    if d == "b" or d == "B" { return 2 }
+    if d == "o" or d == "O" { return 8 }
+    return 10
+}
+
+// Valore di una cifra (0-9, a-f, A-F); -1 se non è una cifra.
+fn valore_cifra(c: string) -> int {
+    if c == "" {
+        return -1
+    }
+    k = index_of("0123456789abcdef", lower(c))
+    return k
+}
+
+fn cifra_ok(c: string, base: int) -> bool {
+    v = valore_cifra(c)
+    return v >= 0 and v < base
+}
+
+// Valore di una stringa di cifre nella base data; -1 se supera il massimo intero.
+fn valore_in_base(cifre: string, base: int) -> int {
+    massimo = 9223372036854775807
+    v = 0
+    for ch in split(cifre, "") {
+        d = valore_cifra(ch)
+        if v > (massimo - d) / base {
+            return -1
+        }
+        v = v * base + d
+    }
+    return v
+}
+
 fn is_alpha(c: string) -> bool {
     if c == "" {
         return false
@@ -205,17 +244,69 @@ fn lex(src: string, file: string) -> [Tok] | error {
             continue
         }
 
-        // --- numero intero o decimale ---
+        // --- numero: intero (anche 0x / 0b / 0o, separatori _) o decimale (anche 1e21) ---
         if is_digit(c) {
-            inizio = p.i
-            while is_digit(cs[p.i]) { p = avanza(p, cs[p.i]) }
+            base = prefisso_base(c, cs[p.i + 1])
+            if base != 10 {
+                p = avanza(p, c)
+                p = avanza(p, cs[p.i])
+                cifre = ""
+                while cifra_ok(cs[p.i], base) or (cs[p.i] == "_" and cifre != "" and cifra_ok(cs[p.i + 1], base)) {
+                    if cs[p.i] != "_" { cifre = cifre + cs[p.i] }
+                    p = avanza(p, cs[p.i])
+                }
+                if cifre == "" {
+                    fail "{file}:{p.line}:{p.col}: errore lessicale: numero senza cifre dopo il prefisso"
+                }
+                v = valore_in_base(cifre, base)
+                if v < 0 {
+                    fail "{file}:{p.line}:{p.col}: errore lessicale: numero intero troppo grande (massimo 9223372036854775807)"
+                }
+                push(toks, tok("Int", str(v), sl, sc))
+                continue
+            }
+            testo = ""
+            while is_digit(cs[p.i]) or (cs[p.i] == "_" and testo != "" and is_digit(cs[p.i + 1])) {
+                if cs[p.i] != "_" { testo = testo + cs[p.i] }
+                p = avanza(p, cs[p.i])
+            }
             kind = "Int"
             if cs[p.i] == "." and is_digit(cs[p.i + 1]) {
                 kind = "Float"
                 p = avanza(p, ".")
-                while is_digit(cs[p.i]) { p = avanza(p, cs[p.i]) }
+                testo = testo + "."
+                while is_digit(cs[p.i]) or (cs[p.i] == "_" and is_digit(cs[p.i + 1])) {
+                    if cs[p.i] != "_" { testo = testo + cs[p.i] }
+                    p = avanza(p, cs[p.i])
+                }
             }
-            push(toks, tok(kind, join(slice(cs, inizio, p.i), ""), sl, sc))
+            // esponente: 1e21, 2.5e-3, 6.02E+23
+            if (cs[p.i] == "e" or cs[p.i] == "E") and (is_digit(cs[p.i + 1])
+                    or ((cs[p.i + 1] == "+" or cs[p.i + 1] == "-") and is_digit(cs[p.i + 2]))) {
+                kind = "Float"
+                testo = testo + cs[p.i]
+                p = avanza(p, cs[p.i])
+                if cs[p.i] == "+" or cs[p.i] == "-" {
+                    testo = testo + cs[p.i]
+                    p = avanza(p, cs[p.i])
+                }
+                while is_digit(cs[p.i]) or (cs[p.i] == "_" and is_digit(cs[p.i + 1])) {
+                    if cs[p.i] != "_" { testo = testo + cs[p.i] }
+                    p = avanza(p, cs[p.i])
+                }
+            }
+            if kind == "Float" {
+                if is_inf(float(testo)) {
+                    fail "{file}:{p.line}:{p.col}: errore lessicale: numero decimale troppo grande"
+                }
+                push(toks, tok("Float", testo, sl, sc))
+            } else {
+                v = valore_in_base(testo, 10)
+                if v < 0 {
+                    fail "{file}:{p.line}:{p.col}: errore lessicale: numero intero troppo grande (massimo 9223372036854775807)"
+                }
+                push(toks, tok("Int", str(v), sl, sc))
+            }
             continue
         }
 
@@ -356,14 +447,35 @@ fn debug_char(c: string) -> string {
 
 // Valore di un letterale float come lo stampa il Debug di f64: zeri superflui
 // tolti, almeno una cifra per parte ("007.50" → "7.5", "2.0" → "2.0").
+// Valore di un letterale float come lo stampa il Debug di f64 di Rust: "123.0", "0.0025",
+// e notazione esponenziale da 1e16 in su o sotto 1e-4 ("1e21", "1.5e-7").
+// Parte dal Display (str), che non usa mai l'esponente.
 fn debug_float(t: string) -> string {
-    punto = index_of(t, ".")
-    intera = str(int(substring(t, 0, punto)))
-    frac = substring(t, punto + 1, len(t))
-    while len(frac) > 1 and frac[len(frac) - 1] == "0" {
-        frac = substring(frac, 0, len(frac) - 1)
+    x = float(t)
+    disp = str(x)
+    ax = x < 0.0 ? -x : x
+    if ax != 0.0 and (ax >= 10000000000000000.0 or ax < 0.0001) {
+        segno = ""
+        d = disp
+        if d[0] == "-" {
+            segno = "-"
+            d = substring(d, 1, len(d))
+        }
+        punto = index_of(d, ".")
+        intera = punto < 0 ? d : substring(d, 0, punto)
+        frac = punto < 0 ? "" : substring(d, punto + 1, len(d))
+        cifre = intera + frac
+        k = 0
+        while k < len(cifre) and cifre[k] == "0" { k = k + 1 }
+        esp = len(intera) - 1 - k
+        sig = substring(cifre, k, len(cifre))
+        while len(sig) > 1 and sig[len(sig) - 1] == "0" {
+            sig = substring(sig, 0, len(sig) - 1)
+        }
+        m = len(sig) > 1 ? sig[0] + "." + substring(sig, 1, len(sig)) : sig
+        return segno + m + "e" + str(esp)
     }
-    return intera + "." + frac
+    return index_of(disp, ".") < 0 ? disp + ".0" : disp
 }
 
 fn show(t: Tok) -> string {

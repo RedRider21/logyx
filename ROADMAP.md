@@ -54,12 +54,12 @@ Da costruire preferibilmente **in Logyx**, non come builtin infiniti nel compila
 
 | Area | Esempi | Stato |
 | --- | --- | --- |
-| Stringhe | `len`, `upper`, `lower`, `trim`, `index_of`, `substring`, `split`, `join`, `replace`, `matches` (regex) ✅ | ✅ |
+| Stringhe | `len`, `upper`, `lower`, `trim`, `trim_start`/`trim_end`, `index_of`, `last_index_of`, `count`, `substring`, `split`, `join`, `replace`, `repeat`, `reverse`, `pad_left`/`pad_right`, `ord`/`chr`, `fixed`, `matches` (regex) ✅ | ✅ |
 | Collezioni di stringhe | liste e mappe di `String` ✅ (vedi `design/collezioni-stringhe.md`) | ✅ |
-| Liste | `len`, `push`, `remove`, `contains`, `sum`, `sort`, `map`, `filter`, `reduce`, `slice`, assegnazione `xs[i]=v` ✅ | ✅ |
-| Mappe | letterale, accesso, `len`, `has`, `keys`, `values`, iterazione `for k in mappa` (chiavi ordinate) ✅ | 🟢 |
-| Numeri | `abs`, `min`, `max`, `pow`, `floor`, `ceil`, `sqrt`, `round`, `random`, conversioni `int`/`float` ✅ · **libreria matematica** `sin`/`cos`/`tan`, `log`/`log10`/`exp`, costanti `pi()`/`e()` ✅ | ✅ |
-| I/O e sistema | `print`, **file** (`read_file`/`write_file`/`file_exists`), **stdin** (`read_line`/`read_all`), **ambiente** (`env`), **argomenti CLI** (`args`), **processi esterni** (`run`/`run_code`) ✅ | ✅ |
+| Liste | `len`, `push`, `pop`, `insert`, `remove`, `contains`, `index_of`, `count`, `sum`, `min`/`max`, `sort`, `reverse`, `map`, `filter`, `reduce`, `any`, `all`, `slice`, `range` con passo, assegnazione `xs[i]=v` ✅ | ✅ |
+| Mappe e insiemi | letterale, accesso, `len`, `has`, `get` (con predefinito), `remove`, `keys`, `values`, iterazione ordinata ✅ · insiemi: `add`, `remove`, `in`, `union`, `intersect`, `difference` ✅ | ✅ |
+| Numeri | `abs`, `min`, `max`, `pow`, `floor`, `ceil`, `round`, `trunc`, `sign`, `clamp`, `sqrt`, `random`, `random_int`, conversioni `int`/`float` e fallibili `to_int`/`to_float` ✅ · **libreria matematica** `sin`/`cos`/`tan`, `asin`/`acos`/`atan`/`atan2`, `hypot`, `log`/`log10`/`exp`, `is_nan`/`is_inf`, costanti `pi()`/`e()` ✅ · letterali `1e21`, `0xFF`, `0b1010`, `0o17`, `1_000` ✅ | ✅ |
+| I/O e sistema | `print`, `eprint`, **file** (`read_file`/`write_file`/`append_file`/`file_exists`/`delete_file`), **cartelle** (`make_dir`/`delete_dir` solo vuote/`is_dir`/`list_dir`), **stdin** (`read_line`/`read_all`), **ambiente** (`env`), **argomenti CLI** (`args`), **processi esterni** (`run`/`run_code`), `exit`, `sleep`, `clock_ms`, `assert` ✅ | ✅ |
 | Dati | **JSON**: `to_json` + `from_json` (scalari/record/liste/mappe) ✅ · **date/tempo**: `now`, `format_date` (crate `chrono`) ✅ | ✅ |
 
 ## Piano 2.5 — Librerie esterne (l'ecosistema)
@@ -159,9 +159,10 @@ in Logyx, 87/87 a specchio).
 
 1. **Audit di tutti i comandi** (richiesto 2026-10-25): parte 1 inventario ✅, parte 2 esempi del
    riferimento ✅ (`tests/riferimento.sh`), parte 3 casi limite ✅ (`tests/limiti.sh`: interi verificati,
-   float IEEE, indici, errori `Errore: <motivo>` uguali nei tre backend). **Resta la parte 4:
-   completezza della dotazione** (es. notazione scientifica `1e21`, `to_int`/`to_float` fallibili,
-   funzioni mancanti rispetto alle librerie standard di riferimento).
+   float IEEE, indici, errori `Errore: <motivo>` uguali nei tre backend), **parte 4 completezza ✅**
+   (2026-12-04): letterali `1e21`/`0xFF`/`0b1010`/`0o17`/`1_000`, conversioni fallibili `to_int`/
+   `to_float`, 40 comandi nuovi su stringhe, liste, mappe, insiemi, matematica, file e sistema
+   (vedi Piano 2). **Audit dei comandi completato.**
 2. **Audit di cybersecurity** (richiesto 2026-10-25; si fa quando lo dice l'utente): memory-safety,
    panic, iniezioni in `run`/SQL/HTML, percorsi file, ricorsione profonda, hardening dei binari.
 3. **Piano verso il primo piano** (sopra), **funzionalità prima**: errori sempre di Logyx → metodi e

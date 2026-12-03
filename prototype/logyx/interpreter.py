@@ -281,6 +281,9 @@ _FLOAT_RE = _re.compile(r"[+-]?([0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][
                         r"|inf|infinity|nan)", _re.IGNORECASE)
 
 
+_NIENTE = object()  # argomento facoltativo non passato (es. min/max con una sola lista)
+
+
 def _intdiv(a, b):
     """Divisione intera troncata verso lo zero (come Rust su i64)."""
     q = abs(a) // abs(b)
@@ -303,6 +306,7 @@ class Interpreter:
         self.records = {}  # nome -> lista di (nome_campo, tipo)
         self.enums = {}    # nome -> lista di varianti
         self.program_args = []  # argomenti da riga di comando visti da args()
+        self.t0 = time.monotonic()  # inizio del programma (per clock_ms)
         self._install_builtins()
 
     def _install_builtins(self):
@@ -347,7 +351,11 @@ class Interpreter:
                 return list(range(int(args[0])))
             if len(args) == 2:
                 return list(range(int(args[0]), int(args[1])))
-            raise LogyxError("range accetta 1 o 2 argomenti")
+            if len(args) == 3:
+                if args[2] == 0:
+                    raise LogyxError("range: il passo non può essere zero")
+                return list(range(int(args[0]), int(args[1]), int(args[2])))
+            raise LogyxError("range accetta da 1 a 3 argomenti")
 
         g.define("range", _range)
 
@@ -364,6 +372,9 @@ class Interpreter:
             if isinstance(coll, set):
                 coll.discard(x)
                 return None
+            if isinstance(coll, dict):          # mappa → rimozione della chiave
+                coll.pop(x, None)
+                return None
             if not isinstance(coll, list):
                 raise LogyxError("remove: il primo argomento deve essere una lista o un insieme")
             if not isinstance(x, int) or isinstance(x, bool):
@@ -376,10 +387,22 @@ class Interpreter:
         g.define("add", lambda s, x: s.add(x))
         g.define("abs", lambda x: _ck(abs(x)))
         # int e float misti: si confronta (e si restituisce) come float
-        g.define("min", lambda a, b: (float(a if a <= b else b) if isinstance(a, float) or isinstance(b, float)
-                                      else (a if a <= b else b)))
-        g.define("max", lambda a, b: (float(a if a >= b else b) if isinstance(a, float) or isinstance(b, float)
-                                      else (a if a >= b else b)))
+        def _min_max(nome, a, b, meno):
+            if b is _NIENTE:
+                if not isinstance(a, list):
+                    raise LogyxError(f"{nome} accetta due numeri oppure una lista")
+                if not a:
+                    raise LogyxError(f"{nome}: lista vuota")
+                m = a[0]
+                for e in a:
+                    if (e < m) if meno else (e > m):
+                        m = e
+                return m
+            scelto = (a if a <= b else b) if meno else (a if a >= b else b)
+            return float(scelto) if isinstance(a, float) or isinstance(b, float) else scelto
+
+        g.define("min", lambda a, b=_NIENTE: _min_max("min", a, b, True))
+        g.define("max", lambda a, b=_NIENTE: _min_max("max", a, b, False))
         g.define("upper", lambda s: s.upper())
         g.define("lower", lambda s: s.lower())
         g.define("contains", lambda lst, x: x in lst)
@@ -472,7 +495,9 @@ class Interpreter:
         g.define("e", lambda: math.e)
         # matches(stringa, pattern): vero se la regex trova una corrispondenza (ovunque)
         g.define("matches", lambda s, p: _re.search(p, s) is not None)
-        g.define("index_of", lambda s, sub: s.find(sub))
+        # stringa → posizione della sottostringa; lista → posizione dell'elemento (-1 se assente)
+        g.define("index_of", lambda s, x: s.find(x) if isinstance(s, str)
+                 else next((i for i, e in enumerate(s) if e == x), -1))
         g.define("substring", lambda s, a, b: s[_clamp(a, len(s)):_clamp(b, len(s))])
         # separatore vuoto → lista dei caratteri
         g.define("split", lambda s, sep: list(s) if sep == "" else s.split(sep))
@@ -494,6 +519,7 @@ class Interpreter:
         g.define("map", _map)
         g.define("filter", _filter)
         g.define("reduce", _reduce)
+        self._install_dotazione(g)
 
         def _json_escape(s):
             out = ['"']
@@ -561,6 +587,176 @@ class Interpreter:
                 "%Y-%m-%d %H:%M:%S"
             ),
         )
+
+    def _install_dotazione(self, g):
+        """Builtin aggiunti con l'audit di completezza (2026-12): stessa semantica dei
+        backend compilati (vedi RT_HELPER nel compilatore)."""
+        # --- stringhe ---
+        g.define("repeat", lambda s, n: s * max(n, 0))
+        g.define("reverse", lambda x: x[::-1] if isinstance(x, str) else list(reversed(x)))
+        g.define("trim_start", lambda s: s.lstrip())
+        g.define("trim_end", lambda s: s.rstrip())
+        g.define("last_index_of", lambda s, sub: s.rfind(sub))
+        g.define("count", lambda x, y: x.count(y))
+
+        def _pad(s, n, c, left):
+            ch = c[0] if c else " "
+            return s.rjust(n, ch) if left else s.ljust(n, ch)
+
+        g.define("pad_left", lambda s, n, c: _pad(s, n, c, True))
+        g.define("pad_right", lambda s, n, c: _pad(s, n, c, False))
+
+        def _ord(c):
+            if not c:
+                raise LogyxError("ord: stringa vuota")
+            return ord(c[0])
+
+        def _chr(n):
+            if not _is_int(n) or n < 0 or n > 0x10FFFF or 0xD800 <= n <= 0xDFFF:
+                raise LogyxError(f"chr: codice non valido: {logyx_str(n)}")
+            return chr(n)
+
+        def _fixed(x, n):
+            x = float(x)
+            if not math.isfinite(x):
+                return _float_str(x)
+            return format(x, f".{max(n, 0)}f")
+
+        g.define("ord", _ord)
+        g.define("chr", _chr)
+        g.define("fixed", _fixed)
+
+        # --- conversioni sicure (risultato fallibile) ---
+        def _to_int(s):
+            t = s.strip()
+            if _INT_RE.fullmatch(t) and I64_MIN <= int(t) <= I64_MAX:
+                return int(t)
+            return ErrValue(f'non è un numero intero valido: "{s}"')
+
+        def _to_float(s):
+            t = s.strip()
+            if _FLOAT_RE.fullmatch(t):
+                return float(t)
+            return ErrValue(f'non è un numero valido: "{s}"')
+
+        g.define("to_int", _to_int)
+        g.define("to_float", _to_float)
+
+        # --- liste ---
+        def _pop(xs):
+            if not xs:
+                raise LogyxError("pop: lista vuota")
+            return xs.pop()
+
+        def _insert(xs, i, x):
+            if not _is_int(i) or i < 0 or i > len(xs):
+                raise LogyxError(f"indice fuori dai limiti: {logyx_str(i)} (lunghezza {len(xs)})")
+            xs.insert(i, x)
+
+        g.define("pop", _pop)
+        g.define("insert", _insert)
+        g.define("any", lambda xs, f: any(truthy(self.call(f, [x])) for x in xs))
+        g.define("all", lambda xs, f: all(truthy(self.call(f, [x])) for x in xs))
+
+        # --- mappe e insiemi ---
+        g.define("get", lambda m, k, d: m[k] if k in m else d)
+        g.define("union", lambda a, b: a | b)
+        g.define("intersect", lambda a, b: a & b)
+        g.define("difference", lambda a, b: a - b)
+
+        # --- matematica ---
+        g.define("asin", _fmath(math.asin))
+        g.define("acos", _fmath(math.acos))
+        g.define("atan", _fmath(math.atan))
+        g.define("atan2", lambda y, x: math.atan2(y, x))
+        g.define("hypot", lambda a, b: math.hypot(a, b))
+
+        def _trunc(x):
+            if _is_int(x):
+                return x
+            x = float(x)
+            if math.isnan(x):
+                return 0
+            return I64_MAX if x >= I64_MAX else (I64_MIN if x <= I64_MIN else int(x))
+
+        def _sign(x):
+            if _is_int(x):
+                return (x > 0) - (x < 0)
+            return 1.0 if x > 0 else (-1.0 if x < 0 else x)
+
+        def _clamp(x, lo, hi):
+            if lo > hi:
+                raise LogyxError("clamp: il minimo è maggiore del massimo")
+            return lo if x < lo else (hi if x > hi else x)
+
+        def _random_int(a, b):
+            if a > b:
+                raise LogyxError("random_int: il primo estremo è maggiore del secondo")
+            return _random.randint(a, b)
+
+        g.define("trunc", _trunc)
+        g.define("sign", _sign)
+        g.define("clamp", _clamp)
+        g.define("random_int", _random_int)
+        g.define("is_nan", lambda x: math.isnan(float(x)))
+        g.define("is_inf", lambda x: math.isinf(float(x)))
+
+        # --- sistema e file ---
+        def _exit(code):
+            sys.stdout.flush()
+            raise SystemExit(code % 256)
+
+        def _assert(c, msg):
+            if not truthy(c):
+                raise LogyxError(f"asserzione fallita: {logyx_str(msg)}")
+
+        def _append_file(p, s):
+            try:
+                with open(p, "a", encoding="utf-8") as f:
+                    f.write(s)
+                return True
+            except OSError:
+                return False
+
+        def _delete_file(p):
+            try:
+                os.remove(p)
+                return True
+            except OSError:
+                return False
+
+        def _delete_dir(p):
+            # solo cartelle VUOTE: nessuna cancellazione ricorsiva (sicurezza)
+            try:
+                os.rmdir(p)
+                return True
+            except OSError:
+                return False
+
+        def _make_dir(p):
+            try:
+                os.makedirs(p, exist_ok=True)
+                return True
+            except OSError:
+                return False
+
+        def _list_dir(p):
+            try:
+                return sorted(os.listdir(p))
+            except OSError:
+                return []
+
+        g.define("exit", _exit)
+        g.define("eprint", lambda x: print(logyx_str(x), file=sys.stderr))
+        g.define("sleep", lambda ms: time.sleep(max(ms, 0) / 1000))
+        g.define("clock_ms", lambda: int((time.monotonic() - self.t0) * 1000))
+        g.define("assert", _assert)
+        g.define("append_file", _append_file)
+        g.define("delete_file", _delete_file)
+        g.define("delete_dir", _delete_dir)
+        g.define("make_dir", _make_dir)
+        g.define("is_dir", lambda p: os.path.isdir(p))
+        g.define("list_dir", _list_dir)
 
     def load(self, items):
         """Registra funzioni e route ed esegue le istruzioni di primo livello.

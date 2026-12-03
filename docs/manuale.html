@@ -220,13 +220,13 @@ client, invece, servono l'interattività del DOM e per questo diventano JavaScri
 <tbody>
 <tr>
 <td><code>int</code></td>
-<td><code>42</code>, <code>-7</code></td>
-<td>interi</td>
+<td><code>42</code>, <code>-7</code>, <code>1_000_000</code>, <code>0xFF</code>, <code>0b1010</code>, <code>0o17</code></td>
+<td>interi a 64 bit verificati; basi 16/2/8 e separatori <code>_</code> fra le cifre</td>
 </tr>
 <tr>
 <td><code>float</code></td>
-<td><code>3.14</code></td>
-<td>virgola mobile</td>
+<td><code>3.14</code>, <code>1e21</code>, <code>2.5e-3</code></td>
+<td>virgola mobile IEEE (anche in notazione scientifica)</td>
 </tr>
 <tr>
 <td><code>bool</code></td>
@@ -795,6 +795,102 @@ print(s[0] + s[1]) // lo
 <tr>
 <td><code>run_code(comando)</code></td>
 <td>Esegue <code>comando</code> via <code>sh -c</code> e restituisce il suo <strong>codice d'uscita</strong> (int)</td>
+</tr>
+<tr>
+<td><code>repeat(s, n)</code> / <code>reverse(x)</code></td>
+<td>Ripete la stringa <code>n</code> volte; inverte una stringa o (nuova copia) una lista</td>
+</tr>
+<tr>
+<td><code>trim_start(s)</code> / <code>trim_end(s)</code></td>
+<td>Toglie gli spazi solo all'inizio / solo alla fine</td>
+</tr>
+<tr>
+<td><code>last_index_of(s, parte)</code></td>
+<td>Posizione (in caratteri) dell'ultima occorrenza, <code>-1</code> se assente</td>
+</tr>
+<tr>
+<td><code>count(s, parte)</code> / <code>count(lista, x)</code></td>
+<td>Occorrenze (non sovrapposte) in una stringa, o elementi uguali in una lista</td>
+</tr>
+<tr>
+<td><code>pad_left(s, n, c)</code> / <code>pad_right(s, n, c)</code></td>
+<td>Allunga a <code>n</code> caratteri aggiungendo <code>c</code> a sinistra / a destra</td>
+</tr>
+<tr>
+<td><code>ord(c)</code> / <code>chr(n)</code></td>
+<td>Codice Unicode di un carattere e viceversa (vuota o codice non valido → errore)</td>
+</tr>
+<tr>
+<td><code>fixed(x, decimali)</code></td>
+<td>Numero scritto con decimali fissi, arrotondato (<code>fixed(3.14159, 2)</code> → <code>3.14</code>)</td>
+</tr>
+<tr>
+<td><code>to_int(s)</code> / <code>to_float(s)</code></td>
+<td>Conversioni <strong>fallibili</strong> (<code>int \| error</code>, <code>float \| error</code>): l'errore invece dello 0 silenzioso</td>
+</tr>
+<tr>
+<td><code>pop(lista)</code> / <code>insert(lista, i, x)</code></td>
+<td>Toglie e restituisce l'ultimo elemento (vuota → errore); inserisce in posizione <code>i</code> (0…<code>len</code>)</td>
+</tr>
+<tr>
+<td><code>index_of(lista, x)</code></td>
+<td>Posizione del primo elemento uguale a <code>x</code>, <code>-1</code> se assente (con una stringa: posizione della sottostringa)</td>
+</tr>
+<tr>
+<td><code>any(lista, f)</code> / <code>all(lista, f)</code></td>
+<td>Vero se almeno un elemento / tutti soddisfano <code>f</code> (lambda o funzione)</td>
+</tr>
+<tr>
+<td><code>min(lista)</code> / <code>max(lista)</code></td>
+<td>Minimo / massimo di una lista (vuota → errore)</td>
+</tr>
+<tr>
+<td><code>range(a, b, passo)</code></td>
+<td>Da <code>a</code> (incluso) a <code>b</code> (escluso) con passo, anche negativo (0 → errore)</td>
+</tr>
+<tr>
+<td><code>get(mappa, k, predefinito)</code> / <code>remove(mappa, k)</code></td>
+<td>Lettura senza errore se la chiave manca; rimozione della chiave</td>
+</tr>
+<tr>
+<td><code>union(a, b)</code> / <code>intersect(a, b)</code> / <code>difference(a, b)</code></td>
+<td>Operazioni fra insiemi (nuovo insieme)</td>
+</tr>
+<tr>
+<td><code>asin</code> / <code>acos</code> / <code>atan</code> / <code>atan2(y, x)</code> / <code>hypot(a, b)</code></td>
+<td>Trigonometria inversa (radianti) e ipotenusa</td>
+</tr>
+<tr>
+<td><code>trunc(x)</code> / <code>sign(x)</code> / <code>clamp(x, min, max)</code></td>
+<td>Parte intera verso zero; segno (-1, 0, 1); valore riportato nell'intervallo</td>
+</tr>
+<tr>
+<td><code>is_nan(x)</code> / <code>is_inf(x)</code></td>
+<td>Riconoscono <code>NaN</code> e infiniti</td>
+</tr>
+<tr>
+<td><code>random_int(a, b)</code></td>
+<td>Intero casuale fra <code>a</code> e <code>b</code> inclusi</td>
+</tr>
+<tr>
+<td><code>eprint(x)</code></td>
+<td>Come <code>print</code>, ma sullo standard error</td>
+</tr>
+<tr>
+<td><code>append_file(p, testo)</code> / <code>delete_file(p)</code></td>
+<td>Aggiunge in fondo a un file (creandolo); cancella un file</td>
+</tr>
+<tr>
+<td><code>make_dir(p)</code> / <code>delete_dir(p)</code> / <code>is_dir(p)</code> / <code>list_dir(p)</code></td>
+<td>Crea una cartella; la rimuove <strong>solo se vuota</strong> (niente cancellazione ricorsiva, per sicurezza); verifica; elenca i nomi in ordine</td>
+</tr>
+<tr>
+<td><code>exit(codice)</code> / <code>sleep(ms)</code> / <code>clock_ms()</code></td>
+<td>Termina con il codice dato; attende; millisecondi dall'avvio (per misurare le durate)</td>
+</tr>
+<tr>
+<td><code>assert(cond, messaggio)</code></td>
+<td>Se <code>cond</code> è falsa: <code>Errore: asserzione fallita: messaggio</code></td>
 </tr>
 </tbody>
 </table>

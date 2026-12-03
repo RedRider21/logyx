@@ -89,8 +89,8 @@ if x > 0 { print("positivo") }      // non:  if (x > 0)
 
 | Tipo | Esempi | Note |
 | --- | --- | --- |
-| `int` | `42`, `-7` | interi |
-| `float` | `3.14` | virgola mobile |
+| `int` | `42`, `-7`, `1_000_000`, `0xFF`, `0b1010`, `0o17` | interi a 64 bit verificati; basi 16/2/8 e separatori `_` fra le cifre |
+| `float` | `3.14`, `1e21`, `2.5e-3` | virgola mobile IEEE (anche in notazione scientifica) |
 | `bool` | `true`, `false` | |
 | `string` | `"ciao"` | con interpolazione `"{...}"` |
 | `nil` | `nil` | assenza di valore (solo nell'interprete; nei backend compilati usa `T \| error` o un enum) |
@@ -524,6 +524,30 @@ print(s[0] + s[1]) // lo
 | `args()` | Lista degli argomenti da riga di comando (esclude il nome del programma) |
 | `run(comando)` | Esegue `comando` via `sh -c` e restituisce il suo **stdout** come stringa (l'output è catturato) |
 | `run_code(comando)` | Esegue `comando` via `sh -c` e restituisce il suo **codice d'uscita** (int) |
+| `repeat(s, n)` / `reverse(x)` | Ripete la stringa `n` volte; inverte una stringa o (nuova copia) una lista |
+| `trim_start(s)` / `trim_end(s)` | Toglie gli spazi solo all'inizio / solo alla fine |
+| `last_index_of(s, parte)` | Posizione (in caratteri) dell'ultima occorrenza, `-1` se assente |
+| `count(s, parte)` / `count(lista, x)` | Occorrenze (non sovrapposte) in una stringa, o elementi uguali in una lista |
+| `pad_left(s, n, c)` / `pad_right(s, n, c)` | Allunga a `n` caratteri aggiungendo `c` a sinistra / a destra |
+| `ord(c)` / `chr(n)` | Codice Unicode di un carattere e viceversa (vuota o codice non valido → errore) |
+| `fixed(x, decimali)` | Numero scritto con decimali fissi, arrotondato (`fixed(3.14159, 2)` → `3.14`) |
+| `to_int(s)` / `to_float(s)` | Conversioni **fallibili** (`int \| error`, `float \| error`): l'errore invece dello 0 silenzioso |
+| `pop(lista)` / `insert(lista, i, x)` | Toglie e restituisce l'ultimo elemento (vuota → errore); inserisce in posizione `i` (0…`len`) |
+| `index_of(lista, x)` | Posizione del primo elemento uguale a `x`, `-1` se assente (con una stringa: posizione della sottostringa) |
+| `any(lista, f)` / `all(lista, f)` | Vero se almeno un elemento / tutti soddisfano `f` (lambda o funzione) |
+| `min(lista)` / `max(lista)` | Minimo / massimo di una lista (vuota → errore) |
+| `range(a, b, passo)` | Da `a` (incluso) a `b` (escluso) con passo, anche negativo (0 → errore) |
+| `get(mappa, k, predefinito)` / `remove(mappa, k)` | Lettura senza errore se la chiave manca; rimozione della chiave |
+| `union(a, b)` / `intersect(a, b)` / `difference(a, b)` | Operazioni fra insiemi (nuovo insieme) |
+| `asin` / `acos` / `atan` / `atan2(y, x)` / `hypot(a, b)` | Trigonometria inversa (radianti) e ipotenusa |
+| `trunc(x)` / `sign(x)` / `clamp(x, min, max)` | Parte intera verso zero; segno (-1, 0, 1); valore riportato nell'intervallo |
+| `is_nan(x)` / `is_inf(x)` | Riconoscono `NaN` e infiniti |
+| `random_int(a, b)` | Intero casuale fra `a` e `b` inclusi |
+| `eprint(x)` | Come `print`, ma sullo standard error |
+| `append_file(p, testo)` / `delete_file(p)` | Aggiunge in fondo a un file (creandolo); cancella un file |
+| `make_dir(p)` / `delete_dir(p)` / `is_dir(p)` / `list_dir(p)` | Crea una cartella; la rimuove **solo se vuota** (niente cancellazione ricorsiva, per sicurezza); verifica; elenca i nomi in ordine |
+| `exit(codice)` / `sleep(ms)` / `clock_ms()` | Termina con il codice dato; attende; millisecondi dall'avvio (per misurare le durate) |
+| `assert(cond, messaggio)` | Se `cond` è falsa: `Errore: asserzione fallita: messaggio` |
 
 In `map`/`filter`/`reduce` la funzione può essere il **nome di una funzione** definita con `fn` **oppure
 una lambda inline** `|parametri| espressione`:

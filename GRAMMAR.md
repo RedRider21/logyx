@@ -1,6 +1,6 @@
 # Logyx — Grammatica v0
 
-- **Autore:** Daniele Deplano (RedRider21) · **Licenza:** AGPL-3.0 · **Aggiornato:** 2026-09-28
+- **Autore:** Daniele Deplano (RedRider21) · **Licenza:** AGPL-3.0 · **Aggiornato:** 2026-12-04
 
 Prima bozza della grammatica. Volutamente piccola: copre il minimo per scrivere il "ciao mondo"
 multi-target e crescere per gradi. Le scelte qui sono coerenti con i principi in `DESIGN.md`.
@@ -21,8 +21,11 @@ multi-target e crescere per gradi. Le scelte qui sono coerenti con i principi in
 
 ```
 Identificatore := lettera (lettera | cifra | "_")*
-Intero         := cifra+
-Float          := cifra+ "." cifra+
+Intero         := cifre10 | "0" ("x"|"X") cifre16 | "0" ("b"|"B") cifre2 | "0" ("o"|"O") cifre8
+                  // cifreN := cifra (("_")? cifra)*  — il separatore "_" solo fra due cifre (ASCII)
+                  // valore massimo 9223372036854775807 (oltre: errore lessicale)
+Float          := cifre10 "." cifre10 Esponente? | cifre10 Esponente
+Esponente      := ("e"|"E") ("+"|"-")? cifre10      // es. 1e21, 2.5e-3, 6.02E+23
 Stringa        := '"' ( carattere | "{" espressione "}" )* '"'
 Booleano       := "true" | "false"
 Nullo          := "nil"
