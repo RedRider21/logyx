@@ -426,8 +426,9 @@ fn stringish(e: &Expr) -> bool {
     }
 }
 
-/// Raccoglie gli argomenti di ogni chiamata a `fname` nelle istruzioni (funzioni annidate escluse).
-fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<&'a [Expr]>) {
+/// Raccoglie (nome, argomenti) di ogni chiamata a `fname` nelle istruzioni (funzioni
+/// annidate escluse); con `fname` vuoto raccoglie tutte le chiamate a funzioni nominate.
+fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<(&'a str, &'a [Expr])>) {
     for s in stmts {
         match s {
             Stmt::Decl { value, .. } | Stmt::Destructure { value, .. } => calls_in_expr(value, fname, out),
@@ -485,11 +486,13 @@ fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<&'a [Expr]>)
     }
 }
 
-fn calls_in_expr<'a>(e: &'a Expr, fname: &str, out: &mut Vec<&'a [Expr]>) {
+fn calls_in_expr<'a>(e: &'a Expr, fname: &str, out: &mut Vec<(&'a str, &'a [Expr])>) {
     match e {
         Expr::Call { callee, args } => {
-            if matches!(&**callee, Expr::Ident(n) if n == fname) {
-                out.push(args);
+            if let Expr::Ident(n) = &**callee {
+                if fname.is_empty() || n == fname {
+                    out.push((n.as_str(), args));
+                }
             }
             calls_in_expr(callee, fname, out);
             for a in args {
@@ -544,6 +547,44 @@ fn calls_in_expr<'a>(e: &'a Expr, fname: &str, out: &mut Vec<&'a [Expr]>) {
         }
         Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Nil | Expr::Ident(_) => {}
     }
+}
+
+/// Errore per la riassegnazione di un parametro collezione (stesso testo nei tre backend).
+fn param_riassegnato(name: &str) -> LogyxError {
+    LogyxError::new(format!(
+        "non si può riassegnare il parametro '{name}': è la collezione passata dal chiamante \
+         (le funzioni lavorano sulla stessa collezione); usa una variabile nuova"
+    ))
+}
+
+/// Un tipo collezione (lista, mappa, insieme): passa alle funzioni per riferimento.
+fn is_collection(t: &str) -> bool {
+    list_inner(t).is_some() || map_inner(t).is_some() || t.starts_with("set<")
+}
+
+/// C'è un'assegnazione a un elemento di `name` (`name[i] = v`) nelle istruzioni?
+fn index_assigned(stmts: &[Stmt], name: &str) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Assign { target: Expr::Index { target, .. }, .. } => {
+            matches!(&**target, Expr::Ident(n) if n == name)
+        }
+        Stmt::If { then_block, else_block, .. } => {
+            index_assigned(then_block, name) || else_block.as_ref().map_or(false, |b| index_assigned(b, name))
+        }
+        Stmt::While { body, .. } | Stmt::For { body, .. } => index_assigned(body, name),
+        Stmt::Match { ok_block, err_block, .. } => {
+            index_assigned(ok_block, name) || index_assigned(err_block, name)
+        }
+        Stmt::MatchValue { cases, else_block, .. } => {
+            cases.iter().any(|(_, b)| index_assigned(b, name))
+                || else_block.as_ref().map_or(false, |b| index_assigned(b, name))
+        }
+        Stmt::MatchEnum { cases, else_block, .. } => {
+            cases.iter().any(|c| index_assigned(&c.block, name))
+                || else_block.as_ref().map_or(false, |b| index_assigned(b, name))
+        }
+        _ => false,
+    })
 }
 
 /// Registra il tipo di un locale: se riceve sia interi sia float diventa float
@@ -608,6 +649,10 @@ pub struct Codegen {
     cur_ret: Option<String>,
     /// tipi finali dei locali della funzione corrente (int e float misti → float)
     local_final: HashMap<String, Option<String>>,
+    /// modalità dei parametri: 0 per valore, 1 riferimento (`&`), 2 modificabile (`&mut`)
+    param_modes: HashMap<String, Vec<u8>>,
+    /// parametri collezione della funzione corrente passati per riferimento (nome → modificabile)
+    ref_params: HashMap<String, bool>,
     kinds: HashMap<String, String>,
     cur_types: HashMap<String, Option<String>>,
     // Per le variabili lista: tipo JSON dell'elemento (per `to_json`), es. "int" o "Persona".
@@ -645,6 +690,8 @@ impl Codegen {
             cur_fallible: false,
             cur_ret: None,
             local_final: HashMap::new(),
+            param_modes: HashMap::new(),
+            ref_params: HashMap::new(),
             kinds: HashMap::new(),
             cur_types: HashMap::new(),
             list_elem: HashMap::new(),
@@ -869,6 +916,7 @@ impl Codegen {
             self.fallible.insert(f.name.clone(), fal);
         }
         self.infer(&funcs);
+        self.compute_param_modes(&funcs);
         // globali: static thread_local (RefCell) + getter (clone) + setter (se non const).
         // Generati dopo la registrazione delle firme; l'init non deve dipendere da cur_types,
         // così un riferimento a un altro globale diventa __get_<altro>().
@@ -1139,9 +1187,9 @@ impl Codegen {
         for g in funcs {
             let mut types = self.ptype[&g.name].clone();
             self.collect_local_types(&g.body, &mut types);
-            let mut chiamate: Vec<&[Expr]> = Vec::new();
+            let mut chiamate: Vec<(&str, &[Expr])> = Vec::new();
             calls_in_stmts(&g.body, fname, &mut chiamate);
-            for args in chiamate {
+            for (_, args) in chiamate {
                 if let Some(a) = args.get(i) {
                     if let Some(t) = self.type_of(a, &types) {
                         visti.insert(t);
@@ -1844,8 +1892,20 @@ impl Codegen {
             }
         }
         let mut params = Vec::new();
-        for p in &f.params {
-            params.push(format!("{}: {}", p.name, self.rust_type(pt[&p.name].as_ref().unwrap())?));
+        self.ref_params.clear();
+        let modes = self.param_modes.get(&f.name).cloned().unwrap_or_default();
+        for (i, p) in f.params.iter().enumerate() {
+            let rt = self.rust_type(pt[&p.name].as_ref().unwrap())?;
+            // collezioni per riferimento: `&mut` se la funzione le modifica, `&` se le legge
+            let rt = match modes.get(i) {
+                Some(1) => format!("&{rt}"),
+                Some(2) => format!("&mut {rt}"),
+                _ => rt,
+            };
+            if matches!(modes.get(i), Some(1) | Some(2)) {
+                self.ref_params.insert(p.name.clone(), modes[i] == 2);
+            }
+            params.push(format!("{}: {}", p.name, rt));
         }
         let params = params.join(", ");
         let ret = self.rets[&f.name].clone().ok_or_else(|| {
@@ -2117,6 +2177,8 @@ impl Codegen {
                         }
                         // intero restituito da una funzione float → promozione
                         Some(rt) if rt == "float" => s.coerce(e, "float"),
+                        // collezione ricevuta per riferimento: si restituisce una copia
+                        _ if matches!(e, Expr::Ident(n) if s.ref_params.contains_key(n)) => s.arg(e),
                         _ => s.expr(e),
                     }
                 };
@@ -2267,6 +2329,9 @@ impl Codegen {
                 self.for_stmt(var, iterable, body, index, &mut declared.clone(), indent)
             }
             Stmt::Decl { name, value, is_const, ty } => {
+                if self.ref_params.contains_key(name) {
+                    return Err(param_riassegnato(name));
+                }
                 declared.insert(name.clone());
                 let kw = if *is_const { "let" } else { "let mut" };
                 // lambda memorizzata in variabile con tipo funzione annotato
@@ -2370,6 +2435,11 @@ impl Codegen {
                             val
                         ))
                     };
+                }
+                if let Expr::Ident(n) = target {
+                    if self.ref_params.contains_key(n) {
+                        return Err(param_riassegnato(n));
+                    }
                 }
                 let name = match target {
                     Expr::Ident(n) => n.clone(),
@@ -2587,7 +2657,8 @@ impl Codegen {
                 ))
             }
         };
-        Ok(format!("{}.push({});", name, self.expr(&args[1])?))
+        // il valore inserito si copia (una variabile resta usabile e indipendente)
+        Ok(format!("{}.push({});", name, self.arg(&args[1])?))
     }
 
     fn add_call(&mut self, args: &[Expr]) -> R<String> {
@@ -2893,6 +2964,80 @@ impl Codegen {
     /// Genera una closure Rust da un argomento funzione: una lambda `|a,b| expr`
     /// oppure il nome di una funzione. I parametri sono legati a valori clonati,
     /// così il corpo lavora sempre su valori (gestisce anche il `&T` di `filter`).
+    // --- collezioni passate per riferimento (facilità d'uso, 2026-12) ---
+
+    /// Modalità dei parametri: le collezioni passano per riferimento, `&mut` se la funzione
+    /// le modifica (anche passandole a un'altra funzione che le modifica), altrimenti `&`.
+    fn compute_param_modes(&mut self, funcs: &[Function]) {
+        for f in funcs {
+            let pt = &self.ptype[&f.name];
+            let modes: Vec<u8> = f
+                .params
+                .iter()
+                .map(|p| match pt.get(&p.name) {
+                    Some(Some(t)) if is_collection(t) => 1,
+                    _ => 0,
+                })
+                .collect();
+            self.param_modes.insert(f.name.clone(), modes);
+        }
+        loop {
+            let mut changed = false;
+            for f in funcs {
+                for (i, p) in f.params.iter().enumerate() {
+                    if self.param_modes[&f.name][i] == 1 && self.mutates(&f.body, &p.name) {
+                        self.param_modes.get_mut(&f.name).unwrap()[i] = 2;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Le istruzioni modificano la collezione `name`?
+    fn mutates(&self, stmts: &[Stmt], name: &str) -> bool {
+        if index_assigned(stmts, name) {
+            return true;
+        }
+        let mut chiamate: Vec<(&str, &[Expr])> = Vec::new();
+        calls_in_stmts(stmts, "", &mut chiamate);
+        for (c, args) in chiamate {
+            let is_name = |a: &Expr| matches!(a, Expr::Ident(n) if n == name);
+            if let Some(modes) = self.param_modes.get(c) {
+                if args.iter().enumerate().any(|(i, a)| is_name(a) && modes.get(i) == Some(&2)) {
+                    return true;
+                }
+            } else if matches!(c, "push" | "pop" | "insert" | "remove" | "sort" | "add")
+                && args.first().map_or(false, is_name)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Argomento passato per riferimento: `&valore` oppure `&mut valore`.
+    fn arg_ref(&mut self, a: &Expr, modificabile: bool) -> R<String> {
+        let e = self.expr(a)?;
+        Ok(if modificabile { format!("&mut {e}") } else { format!("&{e}") })
+    }
+
+    /// Argomento per il parametro `i` della funzione `fname` (riferimento, promozione, copia).
+    fn arg_for(&mut self, fname: &str, i: usize, a: &Expr, expected: &Option<String>) -> R<String> {
+        match self.param_modes.get(fname).and_then(|m| m.get(i)).copied() {
+            Some(1) => return self.arg_ref(a, false),
+            Some(2) => return self.arg_ref(a, true),
+            _ => {}
+        }
+        match expected {
+            Some(et) => self.coerce(a, et),
+            None => self.arg(a),
+        }
+    }
+
     // --- builtin aggiunti con l'audit di completezza (2026-12) ---
 
     /// Il nome è una funzione definita dal programma (che ha la precedenza sui builtin)?
@@ -3030,14 +3175,19 @@ impl Codegen {
                 "pop" => {
                     arity(1, "pop(lista)")?;
                     match &args[0] {
-                        Expr::Ident(n) => format!("__lx_pop(&mut {n})"),
+                        Expr::Ident(_) => format!("__lx_pop(&mut {})", self.expr(&args[0])?),
                         _ => return Err(LogyxError::new("pop richiede una variabile lista")),
                     }
                 }
                 "insert" => {
                     arity(3, "insert(lista, indice, valore)")?;
                     match &args[0] {
-                        Expr::Ident(n) => format!("__lx_insert(&mut {n}, {}, {})", self.expr(&args[1])?, self.arg(&args[2])?),
+                        Expr::Ident(_) => format!(
+                            "__lx_insert(&mut {}, {}, {})",
+                            self.expr(&args[0])?,
+                            self.expr(&args[1])?,
+                            self.arg(&args[2])?
+                        ),
                         _ => return Err(LogyxError::new("insert richiede una variabile lista")),
                     }
                 }
@@ -3271,6 +3421,9 @@ impl Codegen {
                 // globale (se non oscurato da un locale/param in scope) → getter
                 if self.globals.contains_key(name) && !self.cur_types.contains_key(name) {
                     Ok(format!("__get_{name}()"))
+                } else if self.ref_params.contains_key(name) {
+                    // collezione ricevuta per riferimento: si usa come la collezione stessa
+                    Ok(format!("(*{name})"))
                 } else {
                     Ok(name.clone())
                 }
@@ -4167,15 +4320,20 @@ impl Codegen {
                                     Some(et) if parse_fn_type(et).is_some() => {
                                         a.push(self.fn_value_arg(arg, et)?)
                                     }
-                                    Some(et) => a.push(self.coerce(arg, et)?),
-                                _ => a.push(self.arg(arg)?),
+                                    _ => a.push(self.arg_for(name, i, arg, &expected)?),
                                 }
                             }
                             let mut rest = Vec::new();
                             for arg in &args[fixed..] {
                                 rest.push(self.arg(arg)?);
                             }
-                            a.push(format!("vec![{}]", rest.join(", ")));
+                            // il parametro varargs è una lista: per riferimento come le altre
+                            let v = format!("vec![{}]", rest.join(", "));
+                            a.push(match self.param_modes.get(name).and_then(|m| m.get(fixed)).copied() {
+                                Some(1) => format!("&{v}"),
+                                Some(2) => format!("&mut {v}"),
+                                _ => v,
+                            });
                             return Ok(format!("{}({})", name, a.join(", ")));
                         }
                         let defs = self.defaults.get(name).cloned().unwrap_or_default();
@@ -4197,8 +4355,7 @@ impl Codegen {
                                 Some(et) if parse_fn_type(et).is_some() => {
                                     a.push(self.fn_value_arg(arg, et)?)
                                 }
-                                Some(et) => a.push(self.coerce(arg, et)?),
-                                _ => a.push(self.arg(arg)?),
+                                _ => a.push(self.arg_for(name, i, arg, &expected)?),
                             }
                         }
                         return Ok(format!("{}({})", name, a.join(", ")));

@@ -1,0 +1,47 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Collezioni e funzioni (facilità d'uso, 2026-12):
+//  - passando una lista, una mappa o un insieme a una funzione, la funzione lavora
+//    sulla collezione del chiamante (come in Python e JavaScript);
+//  - un'assegnazione `b = a` fa invece una COPIA indipendente (niente modifiche a
+//    sorpresa: è la trappola più comune di Python);
+//  - riassegnare un parametro collezione (`xs = [...]`) è un errore chiaro.
+
+fn aggiungi_voto(voti: [int], v: int) {
+    push(voti, v)
+}
+
+fn media(voti: [int]) -> float {
+    // sola lettura: nessuna copia. float(…) perché fra interi `/` è la divisione intera
+    return float(sum(voti)) / len(voti)
+}
+
+fn registra(conteggio: {string: int}, parola: string) {
+    conteggio[parola] = get(conteggio, parola, 0) + 1
+}
+
+fn normalizza(xs: [float]) {
+    m = max(xs)
+    for i in range(len(xs)) { xs[i] = xs[i] / m }
+}
+
+fn main() {
+    voti = [7, 8]
+    aggiungi_voto(voti, 10)
+    print(voti)                           // [7, 8, 10]
+    print(media(voti))                    // 8.333333333333334
+
+    copia = voti                          // copia indipendente
+    push(copia, 1)
+    print(voti)                           // [7, 8, 10]  (l'originale non cambia)
+    print(copia)                          // [7, 8, 10, 1]
+
+    conteggio: {string: int} = {}
+    for p in split("il gatto e il cane e il topo", " ") { registra(conteggio, p) }
+    print(conteggio)                      // {cane: 1, e: 2, gatto: 1, il: 3, topo: 1}
+
+    valori = [2.0, 5.0, 10.0]
+    normalizza(valori)
+    print(valori)                         // [0.2, 0.5, 1]
+}

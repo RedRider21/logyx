@@ -34,6 +34,35 @@ _EXTRA_PARAMS = {
 _MISSING = object()
 
 
+_PARAM_RIASSEGNATO = (
+    "non si può riassegnare il parametro '{name}': è la collezione passata dal chiamante "
+    "(le funzioni lavorano sulla stessa collezione); usa una variabile nuova")
+
+
+def _is_collection(t):
+    """Un tipo collezione (lista, mappa, insieme): passa alle funzioni per riferimento."""
+    return isinstance(t, str) and (_list_inner(t) is not None or _map_inner(t) is not None
+                                   or t.startswith("set<"))
+
+
+def _index_assigned(stmts, name):
+    """C'è un'assegnazione a un elemento di `name` (`name[i] = v`) nelle istruzioni?"""
+    for s in stmts:
+        t = type(s).__name__
+        if t == "Assign" and isinstance(s.target, N.Index) and isinstance(s.target.target, N.Identifier) \
+                and s.target.target.name == name:
+            return True
+        for campo in ("then_block", "else_block", "body", "ok_block", "err_block"):
+            blocco = getattr(s, campo, None)
+            if isinstance(blocco, list) and _index_assigned(blocco, name):
+                return True
+        if t in ("MatchValue", "MatchEnum"):
+            for caso in s.cases:
+                if _index_assigned(caso[-1], name):
+                    return True
+    return False
+
+
 def _unify_local(types, name, t):
     """Tipo di un locale: se riceve sia interi sia float diventa float (promozione)."""
     old = types.get(name)
@@ -44,15 +73,19 @@ def _unify_local(types, name, t):
 
 
 def _find_calls(node, fname, out):
-    """Raccoglie in `out` gli argomenti di ogni chiamata a `fname` sotto `node`."""
+    """Raccoglie in `out` gli argomenti di ogni chiamata a `fname` sotto `node`; con
+    `fname` vuoto raccoglie le coppie (nome, argomenti) di tutte le chiamate nominate."""
     if isinstance(node, (list, tuple)):
         for x in node:
             _find_calls(x, fname, out)
         return
     if not dataclasses.is_dataclass(node) or isinstance(node, N.FunctionDef):
         return
-    if isinstance(node, N.Call) and isinstance(node.callee, N.Identifier) and node.callee.name == fname:
-        out.append(node.args)
+    if isinstance(node, N.Call) and isinstance(node.callee, N.Identifier):
+        if fname == "":
+            out.append((node.callee.name, node.args))
+        elif node.callee.name == fname:
+            out.append(node.args)
     for f in dataclasses.fields(node):
         _find_calls(getattr(node, f.name), fname, out)  # sentinella: assenza di una chiave (per salvataggio/ripristino tipi)
 
@@ -456,6 +489,7 @@ class RustTranspiler:
         for u in uses:
             self.deps[u.crate] = f'"{u.version}"'
         self._infer(funcs)
+        self._compute_param_modes(funcs)
         # globali: static thread_local (RefCell) + getter (clone) + setter (se non const)
         global_code = []
         for name, is_const, value in global_defs:
@@ -589,7 +623,12 @@ class RustTranspiler:
                 f"non riesco a inferire il tipo del parametro '{missing[0]}' di '{f.name}'; "
                 f"aggiungi l'annotazione '{missing[0]}: tipo'"
             )
-        params = ", ".join(f"{n}: {self.ty(pt[n])}" for n in f.params)
+        # collezioni per riferimento: `&mut` se la funzione le modifica, `&` se le legge
+        modes = self.param_modes.get(f.name, [0] * len(f.params))
+        self.ref_params = {n: m == 2 for n, m in zip(f.params, modes) if m}
+        params = ", ".join(
+            f"{n}: {('&mut ' if m == 2 else '&' if m == 1 else '')}{self.ty(pt[n])}"
+            for n, m in zip(f.params, modes))
         ret = self.func_rets.get(f.name)
         if ret is None:
             raise LogyxError(
@@ -1185,6 +1224,8 @@ class RustTranspiler:
                     return self._fn_value_arg(e, self.cur_ret)
                 if getattr(self, "cur_ret", None) == "float":
                     return self._coerce(e, "float")   # intero restituito da una funzione float
+                if isinstance(e, N.Identifier) and e.name in getattr(self, "ref_params", {}):
+                    return self._arg(e)               # collezione per riferimento: si restituisce una copia
                 return self.expr(e)
             if self.cur_fallible:
                 # `return g(…)` con g fallibile: il Result passa così com'è (errore compreso)
@@ -1279,6 +1320,8 @@ class RustTranspiler:
         if t == "Continue":
             return pad + "continue;"
         if t == "Decl":
+            if s.name in getattr(self, "ref_params", {}):
+                raise LogyxError(_PARAM_RIASSEGNATO.format(name=s.name))
             declared.add(s.name)
             kw = "let" if s.is_const else "let mut"
             # lambda memorizzata in variabile con tipo funzione annotato
@@ -1358,6 +1401,8 @@ class RustTranspiler:
             if not isinstance(s.target, N.Identifier):
                 raise LogyxError("il transpiler v0 assegna solo a variabili o a elementi (x[i] = v)")
             name = s.target.name
+            if name in getattr(self, "ref_params", {}):
+                raise LogyxError(_PARAM_RIASSEGNATO.format(name=name))
             # assegnazione a una variabile GLOBALE (non oscurata da un locale in scope)
             if name in getattr(self, "globals", {}) and name not in declared:
                 if self.globals[name][1]:
@@ -1467,7 +1512,8 @@ class RustTranspiler:
             raise LogyxError("push accetta due argomenti: push(lista, valore)")
         if not isinstance(args[0], N.Identifier):
             raise LogyxError("push nel transpiler v0 richiede una variabile lista come primo argomento")
-        return f"{args[0].name}.push({self.expr(args[1])});"
+        # il valore inserito si copia (una variabile resta usabile e indipendente)
+        return f"{args[0].name}.push({self._arg(args[1])});"
 
     def add_call(self, args):
         if len(args) != 2:
@@ -1678,6 +1724,50 @@ class RustTranspiler:
             return self.expr(a) + ".clone()"
         return self.expr(a)
 
+    # --- collezioni passate per riferimento (facilità d'uso, 2026-12) ---
+
+    def _compute_param_modes(self, funcs):
+        """Modalità dei parametri: 0 per valore, 1 riferimento (`&`), 2 modificabile
+        (`&mut`, se la funzione li modifica, anche passandoli a chi li modifica)."""
+        self.param_modes = {}
+        for f in funcs:
+            pt = self.param_types[f.name]
+            self.param_modes[f.name] = [1 if _is_collection(pt.get(p)) else 0 for p in f.params]
+        changed = True
+        while changed:
+            changed = False
+            for f in funcs:
+                for i, p in enumerate(f.params):
+                    if self.param_modes[f.name][i] == 1 and self._mutates(f.body, p):
+                        self.param_modes[f.name][i] = 2
+                        changed = True
+
+    def _mutates(self, stmts, name):
+        """Le istruzioni modificano la collezione `name`?"""
+        if _index_assigned(stmts, name):
+            return True
+        chiamate = []
+        _find_calls(stmts, "", chiamate)
+        for c, args in chiamate:
+            is_name = [isinstance(a, N.Identifier) and a.name == name for a in args]
+            modes = self.param_modes.get(c)
+            if modes is not None:
+                if any(ok and i < len(modes) and modes[i] == 2 for i, ok in enumerate(is_name)):
+                    return True
+            elif c in ("push", "pop", "insert", "remove", "sort", "add") and is_name and is_name[0]:
+                return True
+        return False
+
+    def _arg_for(self, fname, i, a, expected):
+        """Argomento per il parametro `i` di `fname`: riferimento, promozione o copia."""
+        modes = self.param_modes.get(fname, [])
+        m = modes[i] if i < len(modes) else 0
+        if m == 1:
+            return f"&{self.expr(a)}"
+        if m == 2:
+            return f"&mut {self.expr(a)}"
+        return self._coerce(a, expected)
+
     # --- builtin aggiunti con l'audit di completezza (2026-12) ---
 
     def _is_user_fn(self, name):
@@ -1773,12 +1863,12 @@ class RustTranspiler:
             arity(1, "pop(lista)")
             if not isinstance(args[0], N.Identifier):
                 raise LogyxError("pop richiede una variabile lista")
-            return f"__lx_pop(&mut {args[0].name})"
+            return f"__lx_pop(&mut {E(args[0])})"
         if name == "insert":
             arity(3, "insert(lista, indice, valore)")
             if not isinstance(args[0], N.Identifier):
                 raise LogyxError("insert richiede una variabile lista")
-            return f"__lx_insert(&mut {args[0].name}, {E(args[1])}, {A(args[2])})"
+            return f"__lx_insert(&mut {E(args[0])}, {E(args[1])}, {A(args[2])})"
         if name in ("any", "all"):
             arity(2, f"{name}(lista, funzione)")
             cl = self._lambda_closure(args[1], 1, f"{name}(lista, funzione)")
@@ -1969,6 +2059,8 @@ class RustTranspiler:
             # globale (se non oscurato da un locale/param in scope) -> getter
             if e.name in getattr(self, "globals", {}) and e.name not in self.cur_types:
                 return f"__get_{e.name}()"
+            if e.name in getattr(self, "ref_params", {}):
+                return f"(*{e.name})"   # collezione ricevuta per riferimento
             return e.name
         if t == "Unary":
             # in Rust `!` è sia il NOT booleano sia il NOT bit a bit (su interi)
@@ -2410,9 +2502,12 @@ class RustTranspiler:
                             if expected and _parse_fn_type(expected) is not None:
                                 parts.append(self._fn_value_arg(e.args[i], expected))
                             else:
-                                parts.append(self._coerce(e.args[i], expected))
+                                parts.append(self._arg_for(e.callee.name, i, e.args[i], expected))
                         rest = ", ".join(self._arg(a) for a in e.args[fixed:])
-                        parts.append(f"vec![{rest}]")
+                        # il parametro varargs è una lista: per riferimento come le altre
+                        m = self.param_modes.get(e.callee.name, [])
+                        pre = {1: "&", 2: "&mut "}.get(m[fixed] if fixed < len(m) else 0, "")
+                        parts.append(f"{pre}vec![{rest}]")
                         return f"{e.callee.name}({', '.join(parts)})"
                     # argomenti mancanti in coda -> riempiti con i valori di default
                     full = list(e.args)
@@ -2428,7 +2523,7 @@ class RustTranspiler:
                         if expected and _parse_fn_type(expected) is not None:
                             parts.append(self._fn_value_arg(arg, expected))
                         else:
-                            parts.append(self._coerce(arg, expected))
+                            parts.append(self._arg_for(e.callee.name, i, arg, expected))
                     return f"{e.callee.name}({', '.join(parts)})"
             args = ", ".join(self._arg(a) for a in e.args)
             return f"{self.expr(e.callee)}({args})"

@@ -4,6 +4,7 @@
 import datetime
 import hashlib
 import json
+import copy
 import math
 from decimal import Decimal
 import os
@@ -118,6 +119,7 @@ class Environment:
         self.consts = set()
         self.parent = parent
         self.builtins = builtins  # ambito radice dei builtin (print, len, e, …)
+        self.params = ()          # nomi dei parametri, nell'ambito di una chiamata di funzione
 
     def define(self, name, value, const=False):
         self.vars[name] = value
@@ -140,6 +142,8 @@ class Environment:
 
     def assign(self, name, value):
         env = self._holder(name)
+        if env is not None and name in env.params and isinstance(env.vars[name], (list, dict, set)):
+            raise LogyxError(_PARAM_RIASSEGNATO.format(name=name))
         # nome libero, oppure che coincide con un builtin o con una funzione definita
         # altrove: l'assegnazione crea una variabile LOCALE (non sovrascrive il builtin
         # né la funzione), come nei backend tipizzati
@@ -281,12 +285,37 @@ _FLOAT_RE = _re.compile(r"[+-]?([0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][
                         r"|inf|infinity|nan)", _re.IGNORECASE)
 
 
+_PARAM_RIASSEGNATO = (
+    "non si può riassegnare il parametro '{name}': è la collezione passata dal chiamante "
+    "(le funzioni lavorano sulla stessa collezione); usa una variabile nuova")
+
+_COLLEZIONI = (list, dict, set, tuple)
+
+
+def _salva(v):
+    """Copia di una collezione da memorizzare (valore indipendente dall'originale)."""
+    return copy.deepcopy(v) if isinstance(v, _COLLEZIONI) else v
+
+
+def _valore(self, nodo, env):
+    """Valuta `nodo` per MEMORIZZARLO: una collezione letta da una variabile, da un
+    elemento o da un campo viene copiata (assegnare = copiare, come nel compilato);
+    un valore nuovo (letterale, risultato di una chiamata) no."""
+    v = self.eval(nodo, env)
+    if isinstance(nodo, (N.Identifier, N.Index, N.Field)):
+        return _salva(v)
+    return v
+
+
 def _promuovi(v, tipo):
     """Promozione automatica: un intero dove è dichiarato `float` diventa float."""
     if tipo == "float" and _is_int(v):
         return float(v)
     if isinstance(tipo, str) and tipo.startswith("[") and tipo[1:-1] == "float" and isinstance(v, list):
-        return [float(x) if _is_int(x) else x for x in v]
+        # sul posto: la funzione deve continuare a lavorare sulla lista del chiamante
+        for i, x in enumerate(v):
+            if _is_int(x):
+                v[i] = float(x)
     return v
 
 
@@ -922,10 +951,13 @@ class Interpreter:
         env.define(s.name, LogyxFunction(s, env))
 
     def st_Decl(self, s, env):
-        env.define(s.name, self.eval(s.value, env), s.is_const)
+        h = env._holder(s.name)
+        if h is not None and s.name in h.params and isinstance(h.vars[s.name], (list, dict, set)):
+            raise LogyxError(_PARAM_RIASSEGNATO.format(name=s.name))
+        env.define(s.name, _valore(self, s.value, env), s.is_const)
 
     def st_Assign(self, s, env):
-        value = self.eval(s.value, env)
+        value = _valore(self, s.value, env)
         target = s.target
         if isinstance(target, N.Identifier):
             env.assign(target.name, value)
@@ -975,7 +1007,7 @@ class Interpreter:
             child = Environment(env)
             if s.index is not None:
                 child.define(s.index, i)
-            child.define(s.var, value)
+            child.define(s.var, _salva(value))   # l'elemento è una copia, come nel compilato
             try:
                 self._exec_all(s.body, child)
             except _Break:
@@ -990,7 +1022,7 @@ class Interpreter:
         raise _Continue()
 
     def st_Return(self, s, env):
-        raise _Return(self.eval(s.value, env) if s.value is not None else None)
+        raise _Return(_valore(self, s.value, env) if s.value is not None else None)
 
     def st_Fail(self, s, env):
         raise _Return(ErrValue(logyx_str(self.eval(s.value, env))))
@@ -1053,14 +1085,14 @@ class Interpreter:
         return env.get(n.name)
 
     def ex_ListLit(self, n, env):
-        xs = [self.eval(e, env) for e in n.elements]
+        xs = [_valore(self, e, env) for e in n.elements]
         # interi e float misti → tutti float (come nel compilato)
         if any(isinstance(x, float) for x in xs) and any(_is_int(x) for x in xs):
             xs = [float(x) if _is_int(x) else x for x in xs]
         return xs
 
     def ex_TupleLit(self, n, env):
-        return tuple(self.eval(e, env) for e in n.elements)
+        return tuple(_valore(self, e, env) for e in n.elements)
 
     def ex_Ternary(self, n, env):
         return self.eval(n.then, env) if self.eval(n.cond, env) else self.eval(n.els, env)
@@ -1069,10 +1101,10 @@ class Interpreter:
         return self.eval(n.item, env) in self.eval(n.coll, env)
 
     def ex_MapLit(self, n, env):
-        return {self.eval(k, env): self.eval(v, env) for k, v in n.pairs}
+        return {self.eval(k, env): _valore(self, v, env) for k, v in n.pairs}
 
     def ex_SetLit(self, n, env):
-        return set(self.eval(e, env) for e in n.elements)
+        return set(_valore(self, e, env) for e in n.elements)
 
     def ex_Comprehension(self, n, env):
         iterable = self.eval(n.iterable, env)
@@ -1083,7 +1115,7 @@ class Interpreter:
         out = []
         for value in iterable:
             child = Environment(env)
-            child.define(n.var, value)
+            child.define(n.var, _salva(value))
             if n.cond is None or truthy(self.eval(n.cond, child)):
                 out.append(self.eval(n.expr, child))
         return out
@@ -1185,7 +1217,12 @@ class Interpreter:
         if isinstance(n.callee, N.Identifier):
             cname = n.callee.name
             if cname in self.records:
-                return self._make_record(cname, [self.eval(a, env) for a in n.args])
+                return self._make_record(cname, [_valore(self, a, env) for a in n.args])
+            # valori inseriti in una collezione: copiati (la collezione stessa no)
+            if cname in ("push", "insert", "add") and n.args and not self._is_user_fn(cname, env):
+                coll = self.eval(n.args[0], env)
+                resto = [_valore(self, a, env) for a in n.args[1:]]
+                return self.call(self.eval(n.callee, env), [coll] + resto)
             if cname == "from_json":
                 return self._from_json(n, env)
             if cname == "db_query":
@@ -1193,6 +1230,10 @@ class Interpreter:
         callee = self.eval(n.callee, env)
         args = [self.eval(a, env) for a in n.args]
         return self.call(callee, args)
+
+    def _is_user_fn(self, name, env):
+        h = env._holder(name)
+        return h is not None and isinstance(h.vars[name], LogyxFunction)
 
     def _db_query(self, n, env):
         # db_query(db, sql, [Record]) -> lista di record (colonne -> campi, per posizione)
@@ -1295,6 +1336,7 @@ class Interpreter:
             defaults = callee.decl.param_defaults or [None] * len(params)
             variadics = callee.decl.param_variadic or [False] * len(params)
             env = Environment(callee.closure)
+            env.params = tuple(params)
             if variadics and variadics[-1]:
                 # varargs: l'ultimo parametro raccoglie gli argomenti in coda in una lista
                 fixed = len(params) - 1
