@@ -188,6 +188,12 @@ class EnumDef:
 
 
 @dataclass
+class InterfaceDef:
+    name: str
+    methods: List[Tuple[str, List[str], List[Optional[str]], Optional[str]]]  # (nome, param, tipi, ritorno)
+
+
+@dataclass
 class UseRust:
     crate: str
     version: str

@@ -142,7 +142,7 @@ class Environment:
 
     def assign(self, name, value):
         env = self._holder(name)
-        if env is not None and name in env.params and isinstance(env.vars[name], (list, dict, set)):
+        if env is not None and name in env.params and isinstance(env.vars[name], (list, dict, set, RecordValue)):
             raise LogyxError(_PARAM_RIASSEGNATO.format(name=name))
         # nome libero, oppure che coincide con un builtin o con una funzione definita
         # altrove: l'assegnazione crea una variabile LOCALE (non sovrascrive il builtin
@@ -286,15 +286,15 @@ _FLOAT_RE = _re.compile(r"[+-]?([0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][
 
 
 _PARAM_RIASSEGNATO = (
-    "non si può riassegnare il parametro '{name}': è la collezione passata dal chiamante "
-    "(le funzioni lavorano sulla stessa collezione); usa una variabile nuova")
+    "non si può riassegnare il parametro '{name}': è la collezione (o il record) passata dal "
+    "chiamante (le funzioni lavorano sull'originale); usa una variabile nuova")
 
 _COLLEZIONI = (list, dict, set, tuple)
 
 
 def _salva(v):
-    """Copia di una collezione da memorizzare (valore indipendente dall'originale)."""
-    return copy.deepcopy(v) if isinstance(v, _COLLEZIONI) else v
+    """Copia di una collezione o di un record da memorizzare (valore indipendente)."""
+    return copy.deepcopy(v) if isinstance(v, _COLLEZIONI + (RecordValue,)) else v
 
 
 def _valore(self, nodo, env):
@@ -343,6 +343,7 @@ class Interpreter:
         self.routes = {}
         self.records = {}  # nome -> lista di (nome_campo, tipo)
         self.enums = {}    # nome -> lista di varianti
+        self.interfaces = {}  # nome -> metodi richiesti
         self.program_args = []  # argomenti da riga di comando visti da args()
         self.t0 = time.monotonic()  # inizio del programma (per clock_ms)
         self._install_builtins()
@@ -815,6 +816,9 @@ class Interpreter:
                 self.records[item.name] = item.fields
             elif isinstance(item, N.EnumDef):
                 self.enums[item.name] = [v[0] for v in item.variants]  # nomi delle varianti
+            elif isinstance(item, N.InterfaceDef):
+                # interfacce: nell'interprete i metodi si risolvono al momento (duck typing)
+                self.interfaces[item.name] = item.methods
             elif isinstance(item, N.UseRust):
                 pass  # dipendenze crate: rilevanti solo per 'build'
             elif isinstance(item, N.ExternFn):
@@ -952,7 +956,7 @@ class Interpreter:
 
     def st_Decl(self, s, env):
         h = env._holder(s.name)
-        if h is not None and s.name in h.params and isinstance(h.vars[s.name], (list, dict, set)):
+        if h is not None and s.name in h.params and isinstance(h.vars[s.name], (list, dict, set, RecordValue)):
             raise LogyxError(_PARAM_RIASSEGNATO.format(name=s.name))
         env.define(s.name, _valore(self, s.value, env), s.is_const)
 
@@ -961,6 +965,12 @@ class Interpreter:
         target = s.target
         if isinstance(target, N.Identifier):
             env.assign(target.name, value)
+        elif isinstance(target, N.Field):
+            obj = self.eval(target.target, env)
+            if not isinstance(obj, RecordValue) or target.name not in obj.fields:
+                raise LogyxError(f"campo '{target.name}' non trovato")
+            tipo = dict(self.records.get(obj.type_name, [])).get(target.name)
+            obj.fields[target.name] = _promuovi(value, tipo)
         elif isinstance(target, N.Index):
             coll = self.eval(target.target, env)
             idx = self.eval(target.index, env)
@@ -1208,12 +1218,34 @@ class Interpreter:
             return coll[_idx(idx, len(coll))]
         raise LogyxError("indice non valido")
 
+    def _method_call(self, n, env):
+        """`x.m(args)`: chiama la funzione "Tipo.m" con `x` come `self` (per riferimento)."""
+        recv = self.eval(n.callee.target, env)
+        if isinstance(recv, RecordValue):
+            tipo = recv.type_name
+        elif isinstance(recv, EnumValue):
+            tipo = recv.type_name
+        else:
+            raise LogyxError(f"'.{n.callee.name}()' si usa su un record o un enum, non su {logyx_str(recv)}")
+        h = env._holder(f"{tipo}.{n.callee.name}")
+        if h is None:
+            metodi = sorted(k.split(".", 1)[1] for k in self.globals.vars
+                            if k.startswith(tipo + ".") and isinstance(self.globals.vars[k], LogyxFunction))
+            raise LogyxError(f"'{tipo}' non ha il metodo '{n.callee.name}'"
+                             + (f" (metodi: {', '.join(metodi)})" if metodi else ""))
+        args = [self.eval(a, env) for a in n.args]
+        return self.call(h.vars[f"{tipo}.{n.callee.name}"], [recv] + args)
+
     def ex_Call(self, n, env):
         # costruzione di variante enum con payload: E.Var(args) -> EnumValue
         if isinstance(n.callee, N.Field) and isinstance(n.callee.target, N.Identifier):
             ename = n.callee.target.name
             if ename in self.enums and n.callee.name in self.enums[ename]:
                 return EnumValue(ename, n.callee.name, [self.eval(a, env) for a in n.args])
+        # chiamata di metodo: x.m(args) (escluse le varianti di enum: E.Var(args))
+        if isinstance(n.callee, N.Field) and not (
+                isinstance(n.callee.target, N.Identifier) and n.callee.target.name in self.enums):
+            return self._method_call(n, env)
         if isinstance(n.callee, N.Identifier):
             cname = n.callee.name
             if cname in self.records:

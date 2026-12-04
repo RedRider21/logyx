@@ -136,6 +136,16 @@ pub struct Param {
     pub variadic: bool,            // parametro varargs `nome: tipo...` (raccoglie gli argomenti in coda)
 }
 
+/// Un metodo richiesto da un'interfaccia: nome, parametri (senza `self`), tipo di ritorno.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceMethod {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeRef>,
+}
+
+/// Una funzione. Un METODO `fn Tipo.nome(…)` è una funzione di nome "Tipo.nome" con un
+/// primo parametro implicito `self: Tipo`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub name: String,
@@ -170,6 +180,9 @@ pub enum Item {
     Route { path: String, body: Vec<Stmt> },
     /// `enum Nome { VarA, VarB(tipo, …), … }` — varianti con payload posizionale opzionale.
     Enum { name: String, variants: Vec<(String, Vec<TypeRef>)> },
+    /// `interface Nome { metodo(param…) -> tipo … }` — soddisfatta implicitamente (come in Go)
+    /// da ogni record che ha quei metodi.
+    Interface { name: String, methods: Vec<InterfaceMethod> },
 }
 
 /// Toglie i marcatori di riga (`Stmt::Line`) da un blocco, anche annidati: la forma

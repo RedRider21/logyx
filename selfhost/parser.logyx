@@ -152,6 +152,9 @@ fn parse_program(ts: [Tok]) -> [Node] | error {
             r = PR(nT("Func", [r.node]), r.pos)
         } else if k == "Ident" and ts[i].val == "route" {
             r = route_def(ts, i)?
+        } else if k == "Ident" and ts[i].val == "interface" and kind_at(ts, i + 1) == "Ident"
+                and kind_at(ts, i + 2) == "LBrace" {
+            r = interface_def(ts, i)?
         } else {
             r = statement(ts, i)?
             r = PR(nT("Stmt", [r.node]), r.pos)
@@ -318,12 +321,58 @@ fn route_def(ts: [Tok], i0: int) -> PR | error {
     return PR(nS("Route", ["path", "body"], [nQ(path), b.node]), b.pos)
 }
 
+// `interface Nome { metodo(param…) -> tipo … }` (virgole fra i metodi facoltative).
+fn interface_def(ts: [Tok], i0: int) -> PR | error {
+    i = i0 + 1   // 'interface' (parola contestuale)
+    name = nome(ts[i], "nome dell'interfaccia")?
+    i = i + 1
+    i = i + atteso(ts[i], "LBrace", "\{")?
+    metodi: [Node] = []
+    while ts[i].kind != "RBrace" and ts[i].kind != "Eof" {
+        mnome = nome(ts[i], "nome di metodo")?
+        i = i + 1
+        i = i + atteso(ts[i], "LParen", "(")?
+        params: [Node] = []
+        if ts[i].kind != "RParen" {
+            r = param(ts, i)?
+            push(params, r.node)
+            i = r.pos
+            while ts[i].kind == "Comma" {
+                r = param(ts, i + 1)?
+                push(params, r.node)
+                i = r.pos
+            }
+        }
+        i = i + atteso(ts[i], "RParen", ")")?
+        ret = nessuno()
+        if ts[i].kind == "Arrow" {
+            r = type_ref(ts, i + 1)?
+            ret = qualche(r.node)
+            i = r.pos
+        }
+        push(metodi, nS("InterfaceMethod", ["name", "params", "ret"], [nQ(mnome), nL(params), ret]))
+        if ts[i].kind == "Comma" {
+            i = i + 1
+        }
+    }
+    i = i + atteso(ts[i], "RBrace", "\}")?
+    return PR(nS("Interface", ["name", "methods"], [nQ(name), nL(metodi)]), i)
+}
+
 fn function(ts: [Tok], i0: int) -> PR | error {
     i = i0 + atteso(ts[i0], "Fn", "fn")?
     name = nome(ts[i], "nome di funzione")?
     i = i + 1
-    i = i + atteso(ts[i], "LParen", "(")?
     params: [Node] = []
+    // metodo: `fn Tipo.nome(…)` → funzione "Tipo.nome" con `self: Tipo` implicito
+    if ts[i].kind == "Dot" {
+        metodo = nome(ts[i + 1], "nome del metodo")?
+        i = i + 2
+        push(params, nS("Param", ["name", "ty", "default", "variadic"],
+                        [nQ("self"), qualche(nQ(name)), nessuno(), nbool(false)]))
+        name = name + "." + metodo
+    }
+    i = i + atteso(ts[i], "LParen", "(")?
     if ts[i].kind != "RParen" {
         r = param(ts, i)?
         push(params, r.node)
@@ -589,7 +638,7 @@ fn decl_or_expr(ts: [Tok], i0: int) -> PR | error {
     }
     e = expression(ts, i)?
     i = e.pos
-    bersaglio = e.node.name == "Ident" or e.node.name == "Index"
+    bersaglio = e.node.name == "Ident" or e.node.name == "Index" or e.node.name == "Field"
     if ts[i].kind == "Assign" {
         v = expression(ts, i + 1)?
         if not bersaglio {

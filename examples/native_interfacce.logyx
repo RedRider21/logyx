@@ -1,0 +1,54 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Interfacce (2026-12): `interface Nome { metodo(…) -> tipo … }` descrive un insieme
+// di metodi. Un record la soddisfa da solo se ha quei metodi (come in Go: niente
+// "implements"). Una variabile, una lista o un parametro di tipo interfaccia accettano
+// qualsiasi record che la soddisfa: è il polimorfismo di Logyx.
+
+record Cerchio { r: float }
+record Rettangolo { base: float, altezza: float }
+record Quadrato { lato: float }
+
+interface Forma {
+    area() -> float
+    nome() -> string
+}
+
+fn Cerchio.area() -> float { return 3.14159 * self.r * self.r }
+fn Cerchio.nome() -> string { return "cerchio" }
+
+fn Rettangolo.area() -> float { return self.base * self.altezza }
+fn Rettangolo.nome() -> string { return "rettangolo" }
+
+fn Quadrato.area() -> float { return self.lato * self.lato }
+fn Quadrato.nome() -> string { return "quadrato" }
+
+fn descrivi(f: Forma) -> string {
+    return f.nome() + " di area " + fixed(f.area(), 2)
+}
+
+fn area_totale(forme: [Forma]) -> float {
+    t = 0.0
+    for f in forme { t = t + f.area() }
+    return t
+}
+
+fn piu_grande(forme: [Forma]) -> Forma {
+    m = forme[0]
+    for f in forme {
+        if f.area() > m.area() { m = f }
+    }
+    return m
+}
+
+fn main() {
+    forme: [Forma] = [Cerchio(1.0), Rettangolo(2.0, 3.0)]
+    push(forme, Quadrato(2.5))
+    for f in forme { print(descrivi(f)) }
+    print("area totale:", fixed(area_totale(forme), 2))
+    print("la più grande è un", piu_grande(forme).nome())
+    print(descrivi(Cerchio(2.0)))          // un record passato direttamente
+    preferita: Forma = Quadrato(1.0)
+    print(preferita.nome(), preferita)
+}

@@ -396,6 +396,13 @@ def _rust_str(s):
 
 class RustTranspiler:
     def transpile(self, items):
+        # Il transpiler Python è un'impalcatura CONGELATA (2026-12): le funzionalità nuove
+        # (metodi, interfacce, campi modificabili…) esistono nell'interprete e in logyxc.
+        for i in items:
+            if isinstance(i, N.InterfaceDef) or (isinstance(i, N.FunctionDef) and "." in i.name):
+                raise LogyxError(
+                    "metodi e interfacce non sono supportati dal transpiler prototipo (congelato): "
+                    "compila con 'logyxc build'")
         funcs = [i for i in items if isinstance(i, N.FunctionDef)]
         records = [i for i in items if isinstance(i, N.RecordDef)]
         enums = [i for i in items if isinstance(i, N.EnumDef)]

@@ -14,10 +14,14 @@ EXAMPLES="$ROOT/examples"
 LOGYXC="$ROOT/compiler/target/release/logyxc"
 
 # Esempi supportati dal compilatore nativo (niente costrutti web).
-CASES="native_fib native_hello native_range native_infer native_list native_map native_push native_math native_mathlib native_power native_bitwise native_text native_remove native_contains native_trim native_pow native_breakcont native_compound native_ternary native_inop native_comprehension native_stringhe2 native_misti native_riferimenti native_dotazione native_file2 native_letterali native_show native_parsefix native_emptytyped native_utf8 native_forindex native_globals native_listops native_round native_slice native_has native_set native_sqrt native_strops native_strindex native_strlist native_splitjoin native_replace native_regex native_mapfilter native_reduce native_record native_collparams native_json native_matchval native_crate native_strcheck native_fromjson native_extern native_date native_recordlist native_localret native_webstr native_mapkeys native_formap native_enum native_enumpayload native_tuple native_lambda native_funval native_closure native_lambdavar native_defaults native_varargs native_indexset native_convert native_fileio native_proc use_import errori"
+CASES="native_fib native_hello native_range native_infer native_list native_map native_push native_math native_mathlib native_power native_bitwise native_text native_remove native_contains native_trim native_pow native_breakcont native_compound native_ternary native_inop native_comprehension native_metodi native_interfacce native_stringhe2 native_misti native_riferimenti native_dotazione native_file2 native_letterali native_show native_parsefix native_emptytyped native_utf8 native_forindex native_globals native_listops native_round native_slice native_has native_set native_sqrt native_strops native_strindex native_strlist native_splitjoin native_replace native_regex native_mapfilter native_reduce native_record native_collparams native_json native_matchval native_crate native_strcheck native_fromjson native_extern native_date native_recordlist native_localret native_webstr native_mapkeys native_formap native_enum native_enumpayload native_tuple native_lambda native_funval native_closure native_lambdavar native_defaults native_varargs native_indexset native_convert native_fileio native_proc use_import errori"
 
 # Casi che girano SOLO nei backend tipizzati (es. `extern rust`): esclusi dal confronto con l'interprete.
 NATIVE_ONLY=" native_extern "
+
+# Funzionalità arrivate dopo il congelamento del transpiler Python (2026-12): per questi casi
+# si confrontano interprete e compilatore logyxc (il transpiler non li supporta).
+SENZA_TRANSPILER=" native_metodi native_interfacce "
 
 echo "== build del compilatore Rust (release) =="
 ( cd "$ROOT/compiler" && cargo build --release ) >/dev/null 2>&1 \
@@ -29,8 +33,11 @@ exec_output() { sed -n '/esecuzione/,$p' | tail -n +2; }
 pass=0; fail=0; failed=""
 for c in $CASES; do
     f="$EXAMPLES/$c.logyx"
-    py=$( cd "$PROTO" && python3 main.py build "$f" 2>/dev/null | exec_output )
     rs=$( "$LOGYXC" build "$f" 2>/dev/null | exec_output )
+    case "$SENZA_TRANSPILER" in
+        *" $c "*) py="$rs" ;;   # non confrontato: il transpiler è congelato
+        *) py=$( cd "$PROTO" && python3 main.py build "$f" 2>/dev/null | exec_output ) ;;
+    esac
     # terzo backend: l'interprete (salvo i casi solo-nativi)
     case "$NATIVE_ONLY" in
         *" $c "*) it="$rs" ;;

@@ -1,0 +1,14 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Errore atteso (test/errori.sh): vedi attesi.txt
+record C { r: float }
+record Q { l: float }
+interface Forma {
+    area() -> float
+}
+fn C.area() -> float { return self.r }
+fn misura(f: Forma) -> float { return f.area() }
+
+fn main() {
+    print(misura(Q(2.0)))
+}

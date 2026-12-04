@@ -428,7 +428,7 @@ fn stringish(e: &Expr) -> bool {
 
 /// Raccoglie (nome, argomenti) di ogni chiamata a `fname` nelle istruzioni (funzioni
 /// annidate escluse); con `fname` vuoto raccoglie tutte le chiamate a funzioni nominate.
-fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<(&'a str, &'a [Expr])>) {
+fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<(&'a str, &'a [Expr], Option<&'a Expr>)>) {
     for s in stmts {
         match s {
             Stmt::Decl { value, .. } | Stmt::Destructure { value, .. } => calls_in_expr(value, fname, out),
@@ -486,12 +486,18 @@ fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<(&'a str, &'
     }
 }
 
-fn calls_in_expr<'a>(e: &'a Expr, fname: &str, out: &mut Vec<(&'a str, &'a [Expr])>) {
+fn calls_in_expr<'a>(e: &'a Expr, fname: &str, out: &mut Vec<(&'a str, &'a [Expr], Option<&'a Expr>)>) {
     match e {
         Expr::Call { callee, args } => {
             if let Expr::Ident(n) = &**callee {
                 if fname.is_empty() || n == fname {
-                    out.push((n.as_str(), args));
+                    out.push((n.as_str(), args, None));
+                }
+            }
+            // chiamata di metodo x.m(args): raccolta solo nella modalità "tutte le chiamate"
+            if let Expr::Field { target, name } = &**callee {
+                if fname.is_empty() {
+                    out.push((name.as_str(), args, Some(&**target)));
                 }
             }
             calls_in_expr(callee, fname, out);
@@ -562,11 +568,34 @@ fn is_collection(t: &str) -> bool {
     list_inner(t).is_some() || map_inner(t).is_some() || t.starts_with("set<")
 }
 
-/// C'è un'assegnazione a un elemento di `name` (`name[i] = v`) nelle istruzioni?
+/// Nome Rust di una funzione: un metodo "Tipo.nome" diventa `Tipo__nome`.
+fn rust_fn(name: &str) -> String {
+    name.replace('.', "__")
+}
+
+/// Nome Rust di una variabile: `self` (parola riservata di Rust) diventa `__self`.
+fn rust_var(name: &str) -> String {
+    if name == "self" {
+        "__self".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Variabile alla radice di un bersaglio di assegnazione (`p.x`, `xs[i].y` → p, xs).
+fn target_root(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Ident(n) => Some(n),
+        Expr::Index { target, .. } | Expr::Field { target, .. } => target_root(target),
+        _ => None,
+    }
+}
+
+/// C'è un'assegnazione a un elemento o a un campo di `name` (`name[i] = v`, `name.x = v`)?
 fn index_assigned(stmts: &[Stmt], name: &str) -> bool {
     stmts.iter().any(|s| match s {
-        Stmt::Assign { target: Expr::Index { target, .. }, .. } => {
-            matches!(&**target, Expr::Ident(n) if n == name)
+        Stmt::Assign { target: t @ (Expr::Index { .. } | Expr::Field { .. }), .. } => {
+            target_root(t) == Some(name)
         }
         Stmt::If { then_block, else_block, .. } => {
             index_assigned(then_block, name) || else_block.as_ref().map_or(false, |b| index_assigned(b, name))
@@ -676,6 +705,8 @@ pub struct Codegen {
     cur_line: usize,
     /// funzione (o route) in generazione, per i messaggi d'errore
     cur_fn: String,
+    /// interfacce dichiarate: nome → metodi richiesti
+    interfaces: HashMap<String, Vec<InterfaceMethod>>,
     /// nomi visibili nel punto in generazione (variabili, parametri, binding)
     visible: HashSet<String>,
     /// controllo dei nomi attivo (dentro il corpo di una funzione o di una route)
@@ -725,6 +756,7 @@ impl Codegen {
             local_final: HashMap::new(),
             cur_line: 0,
             cur_fn: String::new(),
+            interfaces: HashMap::new(),
             visible: HashSet::new(),
             check_scope: false,
             result_ok: false,
@@ -796,6 +828,9 @@ impl Codegen {
 
     /// Tipo Rust di un tipo Logyx (base o nome di record).
     fn rust_type(&self, t: &str) -> R<String> {
+        if self.interfaces.contains_key(t) {
+            return Ok(format!("std::rc::Rc<dyn {t}>"));
+        }
         if self.records.contains_key(t) || self.enums.contains_key(t) {
             return Ok(t.to_string());
         }
@@ -861,6 +896,9 @@ impl Codegen {
                 Item::Route { path, body } => routes.push((path.clone(), body.clone())),
                 Item::Enum { name, variants } => {
                     self.enums.insert(name.clone(), variants.clone());
+                }
+                Item::Interface { name, methods } => {
+                    self.interfaces.insert(name.clone(), methods.clone());
                 }
                 // variabili e costanti globali a primo livello
                 Item::Stmt(Stmt::Decl { name, value, is_const, .. }) => {
@@ -1068,6 +1106,10 @@ impl Codegen {
         if self.uses_html {
             out.push(HTML_HELPER.to_string());
         }
+        // le interfacce stampano i valori tramite i record che le soddisfano
+        if !self.interfaces.is_empty() {
+            self.uses_show = true;
+        }
         if self.uses_show {
             out.push(SHOW_HELPER.to_string());
             // record → `Nome(campo: valore, …)`; enum → `Tipo.Variante`
@@ -1096,6 +1138,7 @@ impl Codegen {
             }
         }
         out.extend(structs);
+        out.extend(self.interface_code(&rec_names)?);
         out.extend(global_code);
         out.extend(extern_defs);
         out.extend(func_defs);
@@ -1225,9 +1268,9 @@ impl Codegen {
         for g in funcs {
             let mut types = self.ptype[&g.name].clone();
             self.collect_local_types(&g.body, &mut types);
-            let mut chiamate: Vec<(&str, &[Expr])> = Vec::new();
+            let mut chiamate: Vec<(&str, &[Expr], Option<&Expr>)> = Vec::new();
             calls_in_stmts(&g.body, fname, &mut chiamate);
-            for (_, args) in chiamate {
+            for (_, args, _) in chiamate {
                 if let Some(a) = args.get(i) {
                     if let Some(t) = self.type_of(a, &types) {
                         visti.insert(t);
@@ -1417,6 +1460,19 @@ impl Codegen {
                             }
                         }
                     }
+                    // metodo: tipo di ritorno del metodo (record/enum) o dell'interfaccia
+                    if let Some(t) = self.type_of(target, ptypes) {
+                        if let Some(ms) = self.interfaces.get(&t) {
+                            return ms.iter().find(|m| m.name == *name).and_then(|m| m.ret.clone());
+                        }
+                        return self
+                            .rets
+                            .get(&format!("{t}.{name}"))
+                            .cloned()
+                            .flatten()
+                            .filter(|r| r != "__void__");
+                    }
+                    return None;
                 }
                 if let Expr::Ident(name) = &**callee {
                     if !self.is_user_fn(name) {
@@ -1944,7 +2000,12 @@ impl Codegen {
             if matches!(modes.get(i), Some(1) | Some(2)) {
                 self.ref_params.insert(p.name.clone(), modes[i] == 2);
             }
-            params.push(format!("{}: {}", p.name, rt));
+            // un parametro di tipo interfaccia è un riferimento a un valore che la soddisfa
+            let rt = match pt[&p.name].as_deref() {
+                Some(t) if self.interfaces.contains_key(t) => format!("&dyn {t}"),
+                _ => rt,
+            };
+            params.push(format!("{}: {}", rust_var(&p.name), rt));
         }
         let params = params.join(", ");
         let ret = self.rets[&f.name].clone().ok_or_else(|| {
@@ -2001,7 +2062,7 @@ impl Codegen {
             // errori di esecuzione: `Errore: <motivo>` e codice 1 (come l'interprete)
             body = format!("    __lx_hook_exit();\n{body}");
         }
-        Ok(format!("fn {}({}){} {{\n{}\n}}", f.name, params, ret_str, body))
+        Ok(format!("fn {}({}){} {{\n{}\n}}", rust_fn(&f.name), params, ret_str, body))
     }
 
     /// Genera la funzione di una route: nessun parametro, ritorna l'HTML (`String`).
@@ -2256,6 +2317,11 @@ impl Codegen {
                         }
                         // intero restituito da una funzione float → promozione
                         Some(rt) if rt == "float" => s.coerce(e, "float"),
+                        // record restituito come interfaccia
+                        Some(rt) if s.interfaces.contains_key(rt) => {
+                            let rt = rt.clone();
+                            s.coerce(e, &rt)
+                        }
                         // collezione ricevuta per riferimento: si restituisce una copia
                         _ if matches!(e, Expr::Ident(n) if s.ref_params.contains_key(n)) => s.arg(e),
                         _ => s.expr(e),
@@ -2444,6 +2510,26 @@ impl Codegen {
                 // collezione con tipo annotato (`xs: [T] = []`, `m: {K: V} = {}`): il tipo
                 // viene dall'annotazione, così anche la collezione VUOTA è ammessa
                 if let Some(t) = ty {
+                    // valore di tipo interfaccia: `f: Forma = Cerchio(1.0)`
+                    if self.interfaces.contains_key(t) {
+                        self.cur_types.insert(name.clone(), Some(t.clone()));
+                        let rt = self.rust_type(t)?;
+                        return Ok(format!("{pad}let mut {name}: {rt} = {};", self.coerce(value, t)?));
+                    }
+                    // lista di interfacce: `forme: [Forma] = [Cerchio(1.0), Quadrato(2.0)]`
+                    if let (Some(inner), Expr::List(els)) = (list_inner(t), value) {
+                        if self.interfaces.contains_key(inner) && !els.is_empty() {
+                            self.kinds.insert(name.clone(), "list".to_string());
+                            self.list_elem.insert(name.clone(), inner.to_string());
+                            self.cur_types.insert(name.clone(), Some(t.clone()));
+                            let mut parts = Vec::new();
+                            for x in els {
+                                parts.push(self.coerce(x, inner)?);
+                            }
+                            let rt = self.rust_type(t)?;
+                            return Ok(format!("{pad}let mut {name}: {rt} = vec![{}];", parts.join(", ")));
+                        }
+                    }
                     let empty = matches!(value, Expr::List(v) if v.is_empty())
                         || matches!(value, Expr::Map(v) if v.is_empty());
                     if let Some(inner) = list_inner(t) {
@@ -2516,9 +2602,45 @@ impl Codegen {
                 Ok(format!("{pad}let ({}) = {};", names.join(", "), self.expr(value)?))
             }
             Stmt::Assign { target, value } => {
+                // assegnazione a un campo: p.x = v (anche p.a.b, xs[i].x)
+                if let Expr::Field { target: inner, name: campo } = target {
+                    let rt = self.ty_now(inner);
+                    let ftype = match rt.as_deref().and_then(|t| self.records.get(t)) {
+                        Some(fs) => match fs.iter().find(|(f, _)| f == campo) {
+                            Some((_, ft)) => Some(ft.clone()),
+                            None => {
+                                let nomi: Vec<&str> = fs.iter().map(|(f, _)| f.as_str()).collect();
+                                return Err(LogyxError::new(format!(
+                                    "il record '{}' non ha il campo '{campo}' (campi: {})",
+                                    rt.unwrap_or_default(),
+                                    nomi.join(", ")
+                                )));
+                            }
+                        },
+                        None => {
+                            return Err(LogyxError::new(format!(
+                                "'.{campo} = …' si usa sui campi di un record{}",
+                                rt.map(|t| format!(", non su un {t}")).unwrap_or_default()
+                            )))
+                        }
+                    };
+                    if let (Some(ft), Some(vt)) = (&ftype, self.ty_now(value)) {
+                        if !self.tipi_compatibili(ft, &vt) {
+                            return Err(LogyxError::new(format!(
+                                "il campo '{campo}' è {ft}: non può ricevere un {vt}"
+                            )));
+                        }
+                    }
+                    let posto = self.place(target)?;
+                    let val = match &ftype {
+                        Some(ft) => self.coerce(value, ft)?,
+                        None => self.arg(value)?,
+                    };
+                    return Ok(format!("{pad}{posto} = {val};"));
+                }
                 // assegnazione a un elemento: xs[i] = v (lista) oppure m[k] = v (mappa)
                 if let Expr::Index { target: inner, index } = target {
-                    let base = self.expr(inner)?;
+                    let base = self.place(inner)?;
                     let is_map = matches!(&**inner,
                         Expr::Ident(n) if self.kinds.get(n).map(|s| s.as_str()) == Some("map"));
                     // il valore deve essere del tipo degli elementi della collezione
@@ -2527,6 +2649,7 @@ impl Codegen {
                         Expr::Ident(n) => self.list_elem.get(n).cloned(),
                         _ => None,
                     };
+                    let atteso_tipo = atteso.clone();
                     if let (Some(at), Some(vt)) = (atteso, self.ty_now(value)) {
                         if !self.tipi_compatibili(&at, &vt) {
                             return Err(LogyxError::new(format!(
@@ -2535,7 +2658,10 @@ impl Codegen {
                             )));
                         }
                     }
-                    let val = self.arg(value)?;
+                    let val = match &atteso_tipo {
+                        Some(at) => self.coerce(value, at)?,
+                        None => self.arg(value)?,
+                    };
                     return if is_map {
                         Ok(format!("{pad}{}.insert({}, {});", base, self.arg(index)?, val))
                     } else {
@@ -2653,17 +2779,25 @@ impl Codegen {
             }
         }
         declared.insert(var.to_string());
+        // la variabile di ciclo è una copia dell'elemento: `mut` se il corpo la modifica
+        let tipo_el = self
+            .ty_now(iterable)
+            .as_deref()
+            .and_then(list_inner)
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        let var_pat = if self.mutates(body, var, &tipo_el) { format!("mut {var}") } else { var.to_string() };
         // pattern della variabile di ciclo: con indice usiamo .enumerate()
         let (pat, pre) = if let Some(idx) = index {
             declared.insert(idx.clone());
             self.cur_types.insert(idx.clone(), Some("int".to_string())); // indice intero 0-based
             // enumerate() dà usize → lo riportiamo a i64 in testa al corpo
             (
-                format!("({idx}, {var})"),
+                format!("({idx}, {var_pat})"),
                 format!("{}let {idx} = {idx} as i64;\n", "    ".repeat(indent + 1)),
             )
         } else {
-            (var.to_string(), String::new())
+            (var_pat.clone(), String::new())
         };
         let en = if index.is_some() { ".enumerate()" } else { "" };
         // tipo dell'elemento (per tipizzare la variabile di ciclo nel corpo: p.campo, concat…)
@@ -2795,8 +2929,13 @@ impl Codegen {
                 )));
             }
         }
-        // il valore inserito si copia (una variabile resta usabile e indipendente)
-        Ok(format!("{}.push({});", name, self.arg(&args[1])?))
+        // il valore inserito si copia (una variabile resta usabile e indipendente); un
+        // intero in una lista di float diventa float, un record in una lista di interfacce
+        let val = match self.list_elem.get(&name).cloned() {
+            Some(et) => self.coerce(&args[1], &et)?,
+            None => self.arg(&args[1])?,
+        };
+        Ok(format!("{}.push({});", name, val))
     }
 
     fn add_call(&mut self, args: &[Expr]) -> R<String> {
@@ -2898,6 +3037,9 @@ impl Codegen {
         if atteso == trovato || (atteso == "float" && trovato == "int") {
             return true;
         }
+        if self.interfaces.contains_key(atteso) {
+            return self.records.contains_key(trovato) && self.implements(trovato, atteso).is_ok();
+        }
         let base = |t: &str| matches!(t, "int" | "float" | "bool" | "string");
         let coll = |t: &str| {
             t.starts_with('[') || t.starts_with('{') || t.starts_with("set<") || t.starts_with("list<")
@@ -2985,9 +3127,197 @@ impl Codegen {
         }
     }
 
+    // --- metodi e interfacce (2026-12) ---
+
+    /// Trait Rust delle interfacce + implementazione per ogni record che le soddisfa
+    /// (implicita, come in Go): ogni metodo del trait chiama la funzione "Record.metodo".
+    fn interface_code(&self, rec_names: &[String]) -> R<Vec<String>> {
+        let mut out = Vec::new();
+        let mut nomi: Vec<&String> = self.interfaces.keys().collect();
+        nomi.sort();
+        for iname in nomi {
+            let metodi = &self.interfaces[iname];
+            let mut firme = Vec::new();
+            for m in metodi {
+                let mut ps = vec!["&self".to_string()];
+                for p in &m.params {
+                    let t = p.ty.clone().ok_or_else(|| {
+                        LogyxError::new(format!(
+                            "interfaccia '{iname}', metodo '{}': il parametro '{}' richiede un tipo",
+                            m.name, p.name
+                        ))
+                    })?;
+                    ps.push(format!("mut {}: {}", rust_var(&p.name), self.rust_type(&t)?));
+                }
+                let ret = match &m.ret {
+                    Some(r) => format!(" -> {}", self.rust_type(r)?),
+                    None => String::new(),
+                };
+                firme.push((format!("fn {}({}){}", m.name, ps.join(", "), ret), m));
+            }
+            let decl: Vec<String> = firme.iter().map(|(f, _)| format!("    {f};")).collect();
+            out.push(format!(
+                "trait {iname} {{\n{}\n    fn __lx(&self) -> String;\n}}\n\nimpl LxShow for std::rc::Rc<dyn {iname}> {{ fn lx(&self) -> String {{ self.__lx() }} }}",
+                decl.join("\n")
+            ));
+            for rec in rec_names {
+                if self.implements(rec, iname).is_err() {
+                    continue;
+                }
+                let mut corpi = Vec::new();
+                for (firma, m) in &firme {
+                    let f = format!("{rec}.{}", m.name);
+                    let modes = self.param_modes.get(&f).cloned().unwrap_or_default();
+                    let mut args = vec!["self".to_string()];
+                    for (j, p) in m.params.iter().enumerate() {
+                        let n = rust_var(&p.name);
+                        args.push(match modes.get(j + 1) {
+                            Some(1) => format!("&{n}"),
+                            Some(2) => format!("&mut {n}"),
+                            _ => n,
+                        });
+                    }
+                    corpi.push(format!("    {firma} {{ {}({}) }}", rust_fn(&f), args.join(", ")));
+                }
+                out.push(format!(
+                    "impl {iname} for {rec} {{\n{}\n    fn __lx(&self) -> String {{ self.lx() }}\n}}",
+                    corpi.join("\n")
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Espressione "posto" (assegnabile) di un bersaglio: `p`, `p.x`, `xs[i].y`…
+    fn place(&mut self, e: &Expr) -> R<String> {
+        match e {
+            Expr::Field { target, name } => Ok(format!("{}.{}", self.place(target)?, name)),
+            Expr::Index { target, index } => {
+                let base = self.place(target)?;
+                let is_map = matches!(&**target, Expr::Ident(n) if self.kinds.get(n).map(|k| k.as_str()) == Some("map"))
+                    || self.ty_now(target).map_or(false, |t| map_inner(&t).is_some());
+                if is_map {
+                    // elemento di mappa modificabile (chiave assente → errore di esecuzione)
+                    self.uses_show = true;
+                    return Ok(format!(
+                        "(*{{ let __k = {}; match {base}.get_mut(&__k) {{ Some(__v) => __v, None => __lx_fail(format!(\"chiave non presente: {{}}\", __k.lx())) }} }})",
+                        self.arg(index)?
+                    ));
+                }
+                // indice calcolato prima, poi il riferimento all'elemento (borrow checker)
+                Ok(format!(
+                    "(*{{ let __i = __lx_idx({}, {base}.len()); &mut {base}[__i] }})",
+                    self.expr(index)?
+                ))
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    /// Metodi di un tipo (record o enum): nomi "m" per cui esiste la funzione "Tipo.m".
+    fn methods_of(&self, tipo: &str) -> Vec<String> {
+        let pre = format!("{tipo}.");
+        let mut v: Vec<String> =
+            self.ptype.keys().filter_map(|k| k.strip_prefix(&pre).map(|m| m.to_string())).collect();
+        v.sort();
+        v
+    }
+
+    /// Il record soddisfa l'interfaccia? Err con il motivo se no.
+    fn implements(&self, rec: &str, iface: &str) -> Result<(), String> {
+        let metodi = match self.interfaces.get(iface) {
+            Some(m) => m,
+            None => return Err(format!("'{iface}' non è un'interfaccia")),
+        };
+        for m in metodi {
+            let f = format!("{rec}.{}", m.name);
+            if !self.ptype.contains_key(&f) {
+                return Err(format!("'{rec}' non soddisfa l'interfaccia '{iface}': manca il metodo '{}'", m.name));
+            }
+            if self.param_modes.get(&f).and_then(|v| v.first()) == Some(&2) {
+                return Err(format!(
+                    "'{rec}' non può essere usato come '{iface}': il metodo '{}' modifica il record \
+                     (tramite un'interfaccia i metodi possono solo leggere)",
+                    m.name
+                ));
+            }
+            let atteso = m.ret.clone().unwrap_or_else(|| "__void__".to_string());
+            let reale = self.rets.get(&f).cloned().flatten().unwrap_or_else(|| "__void__".to_string());
+            if atteso != reale {
+                return Err(format!(
+                    "'{rec}.{}' restituisce {reale}, ma l'interfaccia '{iface}' richiede {atteso}",
+                    m.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// `x.m(args)`: metodo di un record/enum (→ chiamata della funzione "Tipo.m" con x
+    /// come self) oppure metodo di un'interfaccia (→ chiamata del metodo del trait).
+    fn method_call(&mut self, target: &Expr, m: &str, args: &[Expr], result_ok: bool) -> R<String> {
+        let tipo = match self.ty_now(target) {
+            Some(t) => t,
+            None => {
+                return Err(LogyxError::new(format!(
+                    "non so di che tipo è il valore su cui chiami '.{m}()': annota il tipo della variabile"
+                )))
+            }
+        };
+        if let Some(metodi) = self.interfaces.get(&tipo).cloned() {
+            let im = metodi.iter().find(|x| x.name == m).ok_or_else(|| {
+                let nomi: Vec<&str> = metodi.iter().map(|x| x.name.as_str()).collect();
+                LogyxError::new(format!("l'interfaccia '{tipo}' non ha il metodo '{m}' (metodi: {})", nomi.join(", ")))
+            })?;
+            if args.len() != im.params.len() {
+                return Err(LogyxError::new(format!(
+                    "'{m}' di '{tipo}' accetta {} argomento/i, ricevuti {}",
+                    im.params.len(),
+                    args.len()
+                )));
+            }
+            let mut a = Vec::new();
+            for (p, arg) in im.params.iter().zip(args) {
+                a.push(match &p.ty {
+                    Some(t) => self.coerce(arg, t)?,
+                    None => self.arg(arg)?,
+                });
+            }
+            return Ok(format!("({}).{}({})", self.expr(target)?, m, a.join(", ")));
+        }
+        let f = format!("{tipo}.{m}");
+        if !self.ptype.contains_key(&f) {
+            let elenco = self.methods_of(&tipo);
+            return Err(LogyxError::new(if elenco.is_empty() {
+                format!("'{tipo}' non ha metodi: '.{m}()' non esiste")
+            } else {
+                format!("'{tipo}' non ha il metodo '{m}' (metodi: {})", elenco.join(", "))
+            }));
+        }
+        // stessa strada di una chiamata normale: argomenti, tipi, riferimenti, errori
+        let mut tutti = vec![target.clone()];
+        tutti.extend(args.iter().cloned());
+        let chiamata = Expr::Call { callee: Box::new(Expr::Ident(f)), args: tutti };
+        self.result_ok = result_ok;
+        self.expr(&chiamata)
+    }
+
     /// Espressione convertita al tipo atteso quando serve: un intero dove si attende un
     /// float diventa float (promozione automatica). Altrimenti come `arg` (copia le variabili).
     fn coerce(&mut self, e: &Expr, expected: &str) -> R<String> {
+        if self.interfaces.contains_key(expected) {
+            match self.ty_now(e) {
+                Some(t) if t == expected => return self.arg(e),
+                Some(t) if self.records.contains_key(&t) => {
+                    self.implements(&t, expected).map_err(LogyxError::new)?;
+                    return Ok(format!(
+                        "(std::rc::Rc::new({}) as std::rc::Rc<dyn {expected}>)",
+                        self.arg(e)?
+                    ));
+                }
+                _ => {}
+            }
+        }
         if expected == "float"
             && self.type_of(e, &self.cur_types.clone()).as_deref() == Some("int")
         {
@@ -3230,7 +3560,11 @@ impl Codegen {
                 .params
                 .iter()
                 .map(|p| match pt.get(&p.name) {
-                    Some(Some(t)) if is_collection(t) => 1,
+                    Some(Some(t))
+                        if is_collection(t) || self.records.contains_key(t) || self.interfaces.contains_key(t) =>
+                    {
+                        1
+                    }
                     _ => 0,
                 })
                 .collect();
@@ -3240,7 +3574,11 @@ impl Codegen {
             let mut changed = false;
             for f in funcs {
                 for (i, p) in f.params.iter().enumerate() {
-                    if self.param_modes[&f.name][i] == 1 && self.mutates(&f.body, &p.name) {
+                    let tipo = self.ptype[&f.name].get(&p.name).cloned().flatten().unwrap_or_default();
+                    if self.param_modes[&f.name][i] == 1
+                        && !self.interfaces.contains_key(&tipo)
+                        && self.mutates(&f.body, &p.name, &tipo)
+                    {
                         self.param_modes.get_mut(&f.name).unwrap()[i] = 2;
                         changed = true;
                     }
@@ -3252,15 +3590,24 @@ impl Codegen {
         }
     }
 
-    /// Le istruzioni modificano la collezione `name`?
-    fn mutates(&self, stmts: &[Stmt], name: &str) -> bool {
+    /// Le istruzioni modificano la collezione (o il record) `name` di tipo `tipo`?
+    fn mutates(&self, stmts: &[Stmt], name: &str, tipo: &str) -> bool {
         if index_assigned(stmts, name) {
             return true;
         }
-        let mut chiamate: Vec<(&str, &[Expr])> = Vec::new();
+        let mut chiamate: Vec<(&str, &[Expr], Option<&Expr>)> = Vec::new();
         calls_in_stmts(stmts, "", &mut chiamate);
-        for (c, args) in chiamate {
+        for (c, args, recv) in chiamate {
             let is_name = |a: &Expr| matches!(a, Expr::Ident(n) if n == name);
+            // metodo chiamato sul record stesso: lo modifica se il metodo modifica `self`
+            if let Some(r) = recv {
+                if is_name(r)
+                    && self.param_modes.get(&format!("{tipo}.{c}")).and_then(|m| m.first()) == Some(&2)
+                {
+                    return true;
+                }
+                continue;
+            }
             if let Some(modes) = self.param_modes.get(c) {
                 if args.iter().enumerate().any(|(i, a)| is_name(a) && modes.get(i) == Some(&2)) {
                     return true;
@@ -3276,18 +3623,32 @@ impl Codegen {
 
     /// Argomento passato per riferimento: `&valore` oppure `&mut valore`.
     fn arg_ref(&mut self, a: &Expr, modificabile: bool) -> R<String> {
-        let e = self.expr(a)?;
+        // un elemento o un campo da modificare: si passa il posto vero, non una copia
+        let e = if modificabile && matches!(a, Expr::Index { .. } | Expr::Field { .. }) {
+            self.place(a)?
+        } else {
+            self.expr(a)?
+        };
         Ok(if modificabile { format!("&mut {e}") } else { format!("&{e}") })
     }
 
     /// Argomento per il parametro `i` della funzione `fname` (riferimento, promozione, copia).
     fn arg_for(&mut self, fname: &str, i: usize, a: &Expr, expected: &Option<String>) -> R<String> {
         if let (Some(et), Some(at)) = (expected, self.ty_now(a)) {
+            if self.interfaces.contains_key(et) && self.records.contains_key(&at) {
+                self.implements(&at, et).map_err(LogyxError::new)?;
+            }
             if !self.tipi_compatibili(et, &at) {
                 let pn = self.param_order.get(fname).and_then(|o| o.get(i)).cloned().unwrap_or_default();
                 return Err(LogyxError::new(format!(
                     "il parametro '{pn}' di '{fname}' è {et}, ma riceve un {at}"
                 )));
+            }
+        }
+        // un valore che è già un'interfaccia (Rc<dyn I>) si passa come &dyn I
+        if let Some(et) = expected {
+            if self.interfaces.contains_key(et) && self.ty_now(a).as_deref() == Some(et.as_str()) {
+                return Ok(format!("&*({})", self.expr(a)?));
             }
         }
         match self.param_modes.get(fname).and_then(|m| m.get(i)).copied() {
@@ -3591,7 +3952,7 @@ impl Codegen {
             }
             Expr::Ident(fname) => {
                 let ns: Vec<String> = (0..arity).map(|i| format!("__n{}", i)).collect();
-                (ns.clone(), format!("{}({})", fname, ns.join(", ")))
+                (ns.clone(), format!("{}({})", rust_fn(fname), ns.join(", ")))
             }
             _ => {
                 return Err(LogyxError::new(format!(
@@ -3645,7 +4006,7 @@ impl Codegen {
                     return Ok(format!("{}.clone()", n));
                 }
                 // altrimenti il nome di una funzione definita
-                Ok(format!("(std::rc::Rc::new({}) as {})", n, rust_ty))
+                Ok(format!("(std::rc::Rc::new({}) as {})", rust_fn(n), rust_ty))
             }
             _ => Err(LogyxError::new(
                 "per un parametro di tipo funzione serve una lambda |…| … o il nome di una funzione",
@@ -3696,8 +4057,8 @@ impl Codegen {
                 if self.globals.contains_key(name) && !self.cur_types.contains_key(name) {
                     Ok(format!("__get_{name}()"))
                 } else if self.ref_params.contains_key(name) {
-                    // collezione ricevuta per riferimento: si usa come la collezione stessa
-                    Ok(format!("(*{name})"))
+                    // collezione o record ricevuti per riferimento: si usano come il valore stesso
+                    Ok(format!("(*{})", rust_var(name)))
                 } else {
                     if self.check_scope
                         && !self.visible.contains(name)
@@ -3708,7 +4069,10 @@ impl Codegen {
                             "variabile non definita: '{name}' (va assegnata prima di usarla, nello stesso blocco o in uno che lo contiene)"
                         )));
                     }
-                    Ok(name.clone())
+                    if self.ptype.contains_key(name) {
+                        return Ok(rust_fn(name)); // funzione usata come valore
+                    }
+                    Ok(rust_var(name))
                 }
             }
             Expr::Unary { op, operand } => {
@@ -4085,6 +4449,12 @@ impl Codegen {
                                 return Ok(format!("{}::{}({})", e, name, vals.join(", ")));
                             }
                         }
+                    }
+                }
+                if let Expr::Field { target, name: m } = &**callee {
+                    let enum_ctor = matches!(&**target, Expr::Ident(e) if self.enums.contains_key(e));
+                    if !enum_ctor {
+                        return self.method_call(target, m, args, result_ok);
                     }
                 }
                 if let Expr::Ident(name) = &**callee {
@@ -4777,7 +5147,7 @@ impl Codegen {
                                 Some(2) => format!("&mut {v}"),
                                 _ => v,
                             });
-                            return Ok(format!("{}({})", name, a.join(", ")));
+                            return Ok(format!("{}({})", rust_fn(name), a.join(", ")));
                         }
                         let defs = self.defaults.get(name).cloned().unwrap_or_default();
                         let obbligatori = (0..order.len())
@@ -4818,7 +5188,7 @@ impl Codegen {
                                 _ => a.push(self.arg_for(name, i, arg, &expected)?),
                             }
                         }
-                        return Ok(format!("{}({})", name, a.join(", ")));
+                        return Ok(format!("{}({})", rust_fn(name), a.join(", ")));
                     }
                 }
                 if let Expr::Ident(n) = &**callee {

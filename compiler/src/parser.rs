@@ -101,6 +101,11 @@ impl Parser {
                 items.push(Item::Func(self.function()?));
             } else if matches!(self.kind(), TokenKind::Ident(s) if s == "route") {
                 items.push(self.route_def()?);
+            } else if matches!(self.kind(), TokenKind::Ident(s) if s == "interface")
+                && matches!(self.kind_at(1), TokenKind::Ident(_))
+                && matches!(self.kind_at(2), TokenKind::LBrace)
+            {
+                items.push(self.interface_def()?);
             } else {
                 items.push(Item::Stmt(self.statement()?));
             }
@@ -278,11 +283,50 @@ impl Parser {
         }
     }
 
+    /// `interface Nome { metodo(param…) -> tipo … }` (virgole fra i metodi facoltative).
+    fn interface_def(&mut self) -> Result<Item, LogyxError> {
+        self.advance(); // 'interface' (parola contestuale)
+        let name = self.ident_name("nome dell'interfaccia")?;
+        self.expect(&TokenKind::LBrace, "{")?;
+        let mut methods = Vec::new();
+        while !self.is(&TokenKind::RBrace) && !self.is(&TokenKind::Eof) {
+            let mname = self.ident_name("nome di metodo")?;
+            self.expect(&TokenKind::LParen, "(")?;
+            let mut params = Vec::new();
+            if !self.is(&TokenKind::RParen) {
+                params.push(self.param()?);
+                while self.is(&TokenKind::Comma) {
+                    self.advance();
+                    params.push(self.param()?);
+                }
+            }
+            self.expect(&TokenKind::RParen, ")")?;
+            let mut ret = None;
+            if self.is(&TokenKind::Arrow) {
+                self.advance();
+                ret = Some(self.type_ref()?);
+            }
+            methods.push(InterfaceMethod { name: mname, params, ret });
+            if self.is(&TokenKind::Comma) {
+                self.advance();
+            }
+        }
+        self.expect(&TokenKind::RBrace, "}")?;
+        Ok(Item::Interface { name, methods })
+    }
+
     fn function(&mut self) -> Result<Function, LogyxError> {
         self.expect(&TokenKind::Fn, "fn")?;
-        let name = self.ident_name("nome di funzione")?;
-        self.expect(&TokenKind::LParen, "(")?;
+        let mut name = self.ident_name("nome di funzione")?;
         let mut params = Vec::new();
+        // metodo: `fn Tipo.nome(…)` → funzione "Tipo.nome" con `self: Tipo` implicito
+        if self.is(&TokenKind::Dot) {
+            self.advance();
+            let metodo = self.ident_name("nome del metodo")?;
+            params.push(Param { name: "self".to_string(), ty: Some(name.clone()), default: None, variadic: false });
+            name = format!("{name}.{metodo}");
+        }
+        self.expect(&TokenKind::LParen, "(")?;
         if !self.is(&TokenKind::RParen) {
             params.push(self.param()?);
             while self.is(&TokenKind::Comma) {
@@ -508,7 +552,7 @@ impl Parser {
             self.advance();
             let value = self.expression()?;
             return match &expr {
-                Expr::Ident(_) | Expr::Index { .. } => Ok(Stmt::Assign { target: expr, value }),
+                Expr::Ident(_) | Expr::Index { .. } | Expr::Field { .. } => Ok(Stmt::Assign { target: expr, value }),
                 _ => Err(self.error("assegnazione a un bersaglio non valido")),
             };
         }
@@ -524,7 +568,7 @@ impl Parser {
             self.advance();
             let rhs = self.expression()?;
             return match &expr {
-                Expr::Ident(_) | Expr::Index { .. } => {
+                Expr::Ident(_) | Expr::Index { .. } | Expr::Field { .. } => {
                     let value = Expr::Binary {
                         op,
                         left: Box::new(expr.clone()),

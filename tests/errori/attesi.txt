@@ -23,3 +23,7 @@ somma_stringa_bool|operazione '+' non valida fra bool e int
 tipo_argomento|il parametro 'a' di 'f' è int, ma riceve un string
 upper_numero|'upper' vuole una stringa come primo argomento, trovato int
 var_non_definita|variabile non definita: 'y' (va assegnata prima di usarla, nello stesso blocco o in uno che lo contiene)
+metodo_record_inesistente|'P' non ha il metodo 'triplo' (metodi: doppio)
+interfaccia_non_soddisfatta|'Q' non soddisfa l'interfaccia 'Forma': manca il metodo 'area'
+campo_tipo_sbagliato|il campo 'x' è int: non può ricevere un string
+interfaccia_metodo_che_modifica|il metodo 'valore' modifica il record (tramite un'interfaccia i metodi possono solo leggere)

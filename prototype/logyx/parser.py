@@ -67,6 +67,9 @@ class Parser:
                 items.append(self.function())
             elif self.at(T.IDENT) and self.peek().value == "route":
                 items.append(self.route_def())
+            elif (self.at(T.IDENT) and self.peek().value == "interface"
+                  and self.peek(1).type == T.IDENT and self.peek(2).type == T.LBRACE):
+                items.append(self.interface_def())
             else:
                 items.append(self.statement())
         return items
@@ -188,11 +191,45 @@ class Parser:
         tok = self.expect(T.TEMPLATE, "template dopo 'render'")
         return N.Render(tok.value)
 
+    def interface_def(self):
+        """`interface Nome { metodo(param…) -> tipo … }` (virgole fra i metodi facoltative)."""
+        self.advance()  # 'interface' (parola contestuale)
+        name = self.expect(T.IDENT, "nome dell'interfaccia").value
+        self.expect(T.LBRACE)
+        methods = []
+        while not self.at(T.RBRACE) and not self.at(T.EOF):
+            mname = self.expect(T.IDENT, "nome di metodo").value
+            self.expect(T.LPAREN)
+            ps, ts = [], []
+            if not self.at(T.RPAREN):
+                n, t, _, _ = self.param()
+                ps.append(n); ts.append(t)
+                while self.at(T.COMMA):
+                    self.advance()
+                    n, t, _, _ = self.param()
+                    ps.append(n); ts.append(t)
+            self.expect(T.RPAREN)
+            ret = None
+            if self.at(T.ARROW):
+                self.advance()
+                ret = self.type_ref()
+            methods.append((mname, ps, ts, ret))
+            if self.at(T.COMMA):
+                self.advance()
+        self.expect(T.RBRACE)
+        return N.InterfaceDef(name, methods)
+
     def function(self):
         self.expect(T.FN)
         name = self.expect(T.IDENT, "nome di funzione").value
-        self.expect(T.LPAREN)
         params, ptypes, defaults, variadics = [], [], [], []
+        # metodo: `fn Tipo.nome(…)` → funzione "Tipo.nome" con `self: Tipo` implicito
+        if self.at(T.DOT):
+            self.advance()
+            metodo = self.expect(T.IDENT, "nome del metodo").value
+            params.append("self"); ptypes.append(name); defaults.append(None); variadics.append(False)
+            name = f"{name}.{metodo}"
+        self.expect(T.LPAREN)
         if not self.at(T.RPAREN):
             n, t, d, v = self.param()
             params.append(n); ptypes.append(t); defaults.append(d); variadics.append(v)
@@ -369,7 +406,7 @@ class Parser:
         if self.at(T.ASSIGN):
             self.advance()
             value = self.expression()
-            if isinstance(expr, (N.Identifier, N.Index)):
+            if isinstance(expr, (N.Identifier, N.Index, N.Field)):
                 return N.Assign(expr, value)
             self.error("assegnazione a un bersaglio non valido")
         compound = {
@@ -378,7 +415,7 @@ class Parser:
         if self.peek().type in compound:
             op = compound[self.advance().type]
             rhs = self.expression()
-            if isinstance(expr, (N.Identifier, N.Index)):
+            if isinstance(expr, (N.Identifier, N.Index, N.Field)):
                 return N.Assign(expr, N.Binary(op, expr, rhs))
             self.error("assegnazione composta a un bersaglio non valido")
         return N.ExprStmt(expr)

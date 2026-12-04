@@ -1,0 +1,16 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Errore atteso (test/errori.sh): vedi attesi.txt
+record C { n: int }
+interface Contatore {
+    valore() -> int
+}
+fn C.valore() -> int {
+    self.n += 1
+    return self.n
+}
+
+fn main() {
+    c: Contatore = C(0)
+    print(c.valore())
+}

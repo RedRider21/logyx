@@ -1,0 +1,70 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Metodi e campi modificabili (2026-12).
+//  - `fn Tipo.nome(…)` definisce un metodo: dentro, `self` è il valore su cui si chiama.
+//  - `p.campo = valore` modifica un campo (anche annidato: `p.casa.citta = …`).
+//  - Un metodo o una funzione lavora sul record del chiamante (può modificarlo);
+//    `b = a` invece fa una copia indipendente. Anche gli enum possono avere metodi.
+
+record Indirizzo { citta: string }
+
+record Persona {
+    nome: string,
+    eta: int,
+    casa: Indirizzo
+}
+
+fn Persona.saluto() -> string {
+    return "Ciao, sono {self.nome} e vivo a {self.casa.citta}"
+}
+
+fn Persona.compleanno() {
+    self.eta += 1
+}
+
+fn Persona.trasloca(citta: string) {
+    self.casa.citta = citta
+}
+
+fn Persona.maggiorenne() -> bool {
+    return self.eta >= 18
+}
+
+enum Semaforo { Rosso, Verde, Giallo }
+
+fn Semaforo.prossimo() -> Semaforo {
+    match self {
+        Semaforo.Rosso { return Semaforo.Verde }
+        Semaforo.Verde { return Semaforo.Giallo }
+        else { return Semaforo.Rosso }
+    }
+}
+
+// una funzione qualsiasi può chiamare i metodi del record che riceve
+fn festeggia(p: Persona, anni: int) {
+    for i in range(anni) { p.compleanno() }
+}
+
+fn main() {
+    ada = Persona("Ada", 36, Indirizzo("Londra"))
+    print(ada.saluto())
+    ada.compleanno()
+    festeggia(ada, 2)
+    print(ada.eta)                         // 39
+    ada.trasloca("Parigi")
+    print(ada.saluto())
+
+    copia = ada                            // copia indipendente
+    copia.nome = "Grace"
+    print(ada.nome, copia.nome)            // Ada Grace
+
+    gente = [Persona("Alan", 41, Indirizzo("Wilmslow")), Persona("Lin", 12, Indirizzo("Pisa"))]
+    gente[0].compleanno()                  // modifica l'elemento della lista
+    gente[1].casa.citta = "Lucca"
+    for p in gente { print(p.nome, p.eta, p.casa.citta, p.maggiorenne()) }
+
+    s = Semaforo.Rosso
+    s = s.prossimo()
+    print(s == Semaforo.Verde, s.prossimo() == Semaforo.Giallo)
+}
