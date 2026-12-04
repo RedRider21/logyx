@@ -418,6 +418,8 @@ impl Parser {
         self.expect(&TokenKind::LBrace, "{")?;
         let mut stmts = Vec::new();
         while !self.is(&TokenKind::RBrace) && !self.is(&TokenKind::Eof) {
+            // riga dell'istruzione, per i messaggi d'errore del compilatore
+            stmts.push(Stmt::Line(self.cur().line));
             if self.is(&TokenKind::Fn) {
                 stmts.push(Stmt::Func(self.function()?));
             } else {

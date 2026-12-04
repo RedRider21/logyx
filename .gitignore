@@ -23,3 +23,6 @@ examples/*.sha256
 
 # Artefatti del self-hosting (lexer compilato)
 selfhost/*.rs
+
+# Dettagli degli errori interni di rustc/cargo
+*.rustc.log

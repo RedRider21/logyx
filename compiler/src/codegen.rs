@@ -481,7 +481,7 @@ fn calls_in_stmts<'a>(stmts: &'a [Stmt], fname: &str, out: &mut Vec<(&'a str, &'
                     calls_in_stmts(b, fname, out);
                 }
             }
-            Stmt::Break | Stmt::Continue | Stmt::Func(_) | Stmt::Render { .. } => {}
+            Stmt::Break | Stmt::Continue | Stmt::Func(_) | Stmt::Render { .. } | Stmt::Line(_) => {}
         }
     }
 }
@@ -601,6 +601,29 @@ fn unify_local(types: &mut HashMap<String, Option<String>>, name: &str, t: Strin
     }
 }
 
+/// Simbolo Logyx di un operatore binario (per i messaggi d'errore).
+fn binop_logyx(op: &BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Mod => "%",
+        BinOp::Pow => "**",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+    }
+}
+
 fn value_kind(e: &Expr) -> Option<&'static str> {
     match e {
         Expr::List(_) => Some("list"),
@@ -649,6 +672,16 @@ pub struct Codegen {
     cur_ret: Option<String>,
     /// tipi finali dei locali della funzione corrente (int e float misti → float)
     local_final: HashMap<String, Option<String>>,
+    /// riga del sorgente dell'istruzione in generazione (0 = sconosciuta)
+    cur_line: usize,
+    /// funzione (o route) in generazione, per i messaggi d'errore
+    cur_fn: String,
+    /// nomi visibili nel punto in generazione (variabili, parametri, binding)
+    visible: HashSet<String>,
+    /// controllo dei nomi attivo (dentro il corpo di una funzione o di una route)
+    check_scope: bool,
+    /// l'espressione in generazione può valere un risultato fallibile (Result)
+    result_ok: bool,
     /// modalità dei parametri: 0 per valore, 1 riferimento (`&`), 2 modificabile (`&mut`)
     param_modes: HashMap<String, Vec<u8>>,
     /// parametri collezione della funzione corrente passati per riferimento (nome → modificabile)
@@ -690,6 +723,11 @@ impl Codegen {
             cur_fallible: false,
             cur_ret: None,
             local_final: HashMap::new(),
+            cur_line: 0,
+            cur_fn: String::new(),
+            visible: HashSet::new(),
+            check_scope: false,
+            result_ok: false,
             param_modes: HashMap::new(),
             ref_params: HashMap::new(),
             kinds: HashMap::new(),
@@ -1576,7 +1614,7 @@ impl Codegen {
                     self.scan_stmts(eb, pt, ev, fname);
                 }
             }
-            Stmt::Break | Stmt::Continue | Stmt::Func(_) | Stmt::Render { .. } => {}
+            Stmt::Break | Stmt::Continue | Stmt::Func(_) | Stmt::Render { .. } | Stmt::Line(_) => {}
         }
     }
 
@@ -1946,7 +1984,12 @@ impl Codegen {
                 }
             }
         }
-        let mut body = self.block(&f.body, &mut declared, 1)?;
+        self.cur_fn = f.name.clone();
+        self.cur_line = 0;
+        self.check_scope = true;
+        let r = self.block(&f.body, &mut declared, 1);
+        self.check_scope = false;
+        let mut body = r.map_err(|e| self.locate(e))?;
         if f.name == "main" {
             // errori di esecuzione: `Errore: <motivo>` e codice 1 (come l'interprete)
             body = format!("    __lx_hook_exit();\n{body}");
@@ -1968,7 +2011,12 @@ impl Codegen {
         self.map_val.clear();
         self.cur_types = HashMap::new();
         let mut declared: HashSet<String> = HashSet::new();
-        let bod = self.block(body, &mut declared, 1)?;
+        self.cur_fn = format!("route {}", idx);
+        self.cur_line = 0;
+        self.check_scope = true;
+        let r = self.block(body, &mut declared, 1);
+        self.check_scope = false;
+        let bod = r.map_err(|e| self.locate(e))?;
         // la route ritorna (corpo, content-type)
         Ok(format!("fn __route_{}() -> (String, &'static str) {{\n{}\n}}", idx, bod))
     }
@@ -2100,7 +2148,11 @@ impl Codegen {
         let (iter_rust, elem) = self.for_iter(&e)?;
         let prev = self.cur_types.get(&var).cloned();
         self.cur_types.insert(var.clone(), elem);
+        // la variabile del ciclo è visibile nel corpo del template
+        let salvati = self.visible.clone();
+        self.visible.insert(var.clone());
         let inner_rust = self.render_template(&inner);
+        self.visible = salvati;
         // ripristina l'ambiente dei tipi
         match prev {
             Some(p) => {
@@ -2168,6 +2220,13 @@ impl Codegen {
     fn stmt(&mut self, s: &Stmt, declared: &mut HashSet<String>, indent: usize) -> R<String> {
         let pad = "    ".repeat(indent);
         match s {
+            // marcatore di riga: nessun codice, aggiorna la riga per i messaggi d'errore
+            Stmt::Line(n) => {
+                self.cur_line = *n;
+                // nomi visibili qui: quelli dichiarati finora in questo blocco e nei contenitori
+                self.visible = declared.clone();
+                Ok(String::new())
+            }
             Stmt::Return(v) => {
                 // se la funzione ritorna un valore funzione, converte lambda/nome in Rc<dyn Fn>
                 let gen = |s: &mut Self, e: &Expr| -> R<String> {
@@ -2188,6 +2247,7 @@ impl Codegen {
                     if let Some(Expr::Call { callee, .. }) = v {
                         if let Expr::Ident(n) = &**callee {
                             if self.fallible.get(n).copied().unwrap_or(false) {
+                                self.result_ok = true; // il Result passa al chiamante
                                 return Ok(format!("{pad}return {};", self.expr(v.as_ref().unwrap())?));
                             }
                         }
@@ -2297,6 +2357,20 @@ impl Codegen {
                 Ok(out)
             }
             Stmt::Match { subject, ok_var, ok_block, err_var, err_block } => {
+                let fallibile = match subject {
+                    Expr::Call { callee, .. } => {
+                        matches!(&**callee, Expr::Ident(n) if self.is_fallible_call(n))
+                    }
+                    Expr::Ident(_) | Expr::Try(_) => true,
+                    _ => false,
+                };
+                if !fallibile {
+                    return Err(LogyxError::new(
+                        "'match' con i rami ok/err serve per un risultato che può fallire \
+                         (una funzione '-> tipo | error', to_int, to_float)",
+                    ));
+                }
+                self.result_ok = true;
                 let subj = self.expr(subject)?;
                 let mut ok_decl = declared.clone();
                 ok_decl.insert(ok_var.clone());
@@ -2312,6 +2386,7 @@ impl Codegen {
             Stmt::If { cond, then_block, else_block } => {
                 // ogni blocco ha il suo ambito: le variabili nate dentro non escono
                 // (copia di `declared`), come in Rust e nell'interprete
+                self.check_cond(cond, "dell'if")?;
                 let mut out = format!("{pad}if {} {{\n", self.expr(cond)?);
                 out += &self.block(then_block, &mut declared.clone(), indent + 1)?;
                 out += &format!("\n{pad}}}");
@@ -2321,11 +2396,14 @@ impl Codegen {
                 }
                 Ok(out)
             }
-            Stmt::While { cond, body } => Ok(format!(
-                "{pad}while {} {{\n{}\n{pad}}}",
-                self.expr(cond)?,
-                self.block(body, &mut declared.clone(), indent + 1)?
-            )),
+            Stmt::While { cond, body } => {
+                self.check_cond(cond, "del while")?;
+                Ok(format!(
+                    "{pad}while {} {{\n{}\n{pad}}}",
+                    self.expr(cond)?,
+                    self.block(body, &mut declared.clone(), indent + 1)?
+                ))
+            }
             Stmt::For { var, iterable, body, index } => {
                 self.for_stmt(var, iterable, body, index, &mut declared.clone(), indent)
             }
@@ -2504,6 +2582,7 @@ impl Codegen {
                         }
                     }
                 }
+                self.result_ok = true;
                 Ok(format!("{pad}{};", self.expr(e)?))
             }
             Stmt::Func(_) => Err(LogyxError::new(
@@ -2745,6 +2824,77 @@ impl Codegen {
             }
         }
         Ok((fmt, fargs))
+    }
+
+    // --- controlli di tipo: errori di Logyx invece che di Rust (2026-12) ---
+
+    /// Tipo noto di un'espressione nel punto in generazione.
+    fn ty_now(&self, e: &Expr) -> Option<String> {
+        self.type_of(e, &self.cur_types.clone())
+    }
+
+    /// Due tipi sono compatibili? Prudente: `false` solo quando sono sicuramente diversi
+    /// (scalari diversi, scalare contro collezione, record/enum diversi). Un intero va bene
+    /// dove si attende un float (promozione automatica).
+    fn tipi_compatibili(&self, atteso: &str, trovato: &str) -> bool {
+        if atteso == trovato || (atteso == "float" && trovato == "int") {
+            return true;
+        }
+        let base = |t: &str| matches!(t, "int" | "float" | "bool" | "string");
+        let coll = |t: &str| {
+            t.starts_with('[') || t.starts_with('{') || t.starts_with("set<") || t.starts_with("list<")
+                || t.starts_with("map<")
+        };
+        let nominale = |t: &str| self.records.contains_key(t) || self.enums.contains_key(t);
+        let noto = |t: &str| base(t) || coll(t) || nominale(t);
+        if base(atteso) && base(trovato) {
+            return false;
+        }
+        if (nominale(atteso) && noto(trovato)) || (nominale(trovato) && noto(atteso)) {
+            return false;
+        }
+        if (base(atteso) && coll(trovato)) || (coll(atteso) && base(trovato)) {
+            return false;
+        }
+        true
+    }
+
+    /// La condizione di if/while/ternario deve essere un bool.
+    fn check_cond(&self, cond: &Expr, dove: &str) -> R<()> {
+        if let Some(t) = self.ty_now(cond) {
+            if t != "bool" {
+                return Err(LogyxError::new(format!(
+                    "la condizione {dove} deve essere un bool (vero/falso), trovato {t}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Il nome indica una chiamata che può fallire (risultato `T | error`)?
+    fn is_fallible_call(&self, name: &str) -> bool {
+        if self.ptype.contains_key(name) {
+            return self.fallible.get(name).copied().unwrap_or(false);
+        }
+        matches!(name, "to_int" | "to_float")
+    }
+
+    /// Aggiunge a un errore la posizione: riga del sorgente e funzione in generazione.
+    fn locate(&self, e: LogyxError) -> LogyxError {
+        let m = e.to_string();
+        if m.starts_with("riga ") || m.contains(": errore di sintassi:") || m.contains(": errore lessicale:") {
+            return e;
+        }
+        let dove = if self.cur_fn.starts_with("route ") {
+            "in una route".to_string()
+        } else {
+            format!("in '{}'", self.cur_fn)
+        };
+        if self.cur_line > 0 {
+            LogyxError::new(format!("riga {}, {}: {}", self.cur_line, dove, m))
+        } else {
+            LogyxError::new(format!("{}: {}", dove, m))
+        }
     }
 
     /// Espressione convertita al tipo atteso quando serve: un intero dove si attende un
@@ -3336,7 +3486,12 @@ impl Codegen {
                         params.len()
                     )));
                 }
-                (params.clone(), self.expr(body)?)
+                // i parametri della lambda sono visibili nel suo corpo
+                let salvati = self.visible.clone();
+                self.visible.extend(params.iter().cloned());
+                let b = self.expr(body);
+                self.visible = salvati;
+                (params.clone(), b?)
             }
             Expr::Ident(fname) => {
                 let ns: Vec<String> = (0..arity).map(|i| format!("__n{}", i)).collect();
@@ -3379,7 +3534,12 @@ impl Codegen {
                     self.cur_types.insert(p.clone(), Some(pt.clone()));
                     rp.push(format!("{}: {}", p, self.rust_type(pt)?));
                 }
-                let b = self.expr(body)?;
+                // i parametri della lambda sono visibili nel suo corpo
+                let salvati = self.visible.clone();
+                self.visible.extend(params.iter().cloned());
+                let b = self.expr(body);
+                self.visible = salvati;
+                let b = b?;
                 self.cur_types = saved;
                 Ok(format!("(std::rc::Rc::new(move |{}| {}) as {})", rp.join(", "), b, rust_ty))
             }
@@ -3414,6 +3574,7 @@ impl Codegen {
     }
 
     fn expr(&mut self, e: &Expr) -> R<String> {
+        let result_ok = std::mem::replace(&mut self.result_ok, false);
         match e {
             Expr::Int(v) => Ok(format!("{v}i64")),
             Expr::Float(v) => Ok(format!("{v}f64")),
@@ -3442,10 +3603,34 @@ impl Codegen {
                     // collezione ricevuta per riferimento: si usa come la collezione stessa
                     Ok(format!("(*{name})"))
                 } else {
+                    if self.check_scope
+                        && !self.visible.contains(name)
+                        && !self.globals.contains_key(name)
+                        && !self.ptype.contains_key(name)
+                    {
+                        return Err(LogyxError::new(format!(
+                            "variabile non definita: '{name}' (va assegnata prima di usarla, nello stesso blocco o in uno che lo contiene)"
+                        )));
+                    }
                     Ok(name.clone())
                 }
             }
             Expr::Unary { op, operand } => {
+                if let Some(t) = self.ty_now(operand) {
+                    let ok = match op {
+                        UnOp::Not => t == "bool",
+                        UnOp::Neg => t == "int" || t == "float",
+                        UnOp::BitNot => t == "int",
+                    };
+                    if !ok {
+                        let (o, voluto) = match op {
+                            UnOp::Not => ("not", "un bool"),
+                            UnOp::Neg => ("-", "un numero"),
+                            UnOp::BitNot => ("~", "un int"),
+                        };
+                        return Err(LogyxError::new(format!("'{o}' vuole {voluto}, trovato {t}")));
+                    }
+                }
                 let s = self.expr(operand)?;
                 // in Rust `!` è sia il NOT booleano sia il NOT bit a bit (su interi)
                 let sym = match op {
@@ -3479,6 +3664,28 @@ impl Codegen {
                     // int e float misti (anche nei confronti): l'intero diventa float
                     let ct = self.cur_types.clone();
                     let (lt, rt) = (self.type_of(left, &ct), self.type_of(right, &ct));
+                    if let (Some(a), Some(b)) = (lt.as_deref(), rt.as_deref()) {
+                        let num = |t: &str| t == "int" || t == "float";
+                        let ok = match op {
+                            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => num(a) && num(b),
+                            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                                (num(a) && num(b)) || (a == "string" && b == "string")
+                            }
+                            BinOp::Eq | BinOp::Ne => {
+                                (num(a) && num(b)) || self.tipi_compatibili(a, b) || self.tipi_compatibili(b, a)
+                            }
+                            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                                a == "int" && b == "int"
+                            }
+                            BinOp::Pow => true,
+                        };
+                        if !ok {
+                            return Err(LogyxError::new(format!(
+                                "operazione '{}' non valida fra {a} e {b}",
+                                binop_logyx(op)
+                            )));
+                        }
+                    }
                     let misti = matches!((lt.as_deref(), rt.as_deref()),
                         (Some("int"), Some("float")) | (Some("float"), Some("int")));
                     let (l, r) = if misti {
@@ -3490,6 +3697,21 @@ impl Codegen {
                 }
             }
             Expr::Logical { op, left, right } => Ok(format!(
+                "{}",
+                {
+                    let o = if *op == LogOp::And { "and" } else { "or" };
+                    for lato in [left, right] {
+                        if let Some(t) = self.ty_now(lato) {
+                            if t != "bool" {
+                                return Err(LogyxError::new(format!(
+                                    "'{o}' vuole valori bool (vero/falso), trovato {t}"
+                                )));
+                            }
+                        }
+                    }
+                    String::new()
+                }
+            ) + &format!(
                 "({} {} {})",
                 self.expr(left)?,
                 if *op == LogOp::And { "&&" } else { "||" },
@@ -3556,11 +3778,15 @@ impl Codegen {
                 if let Some(t) = elem_ty {
                     self.cur_types.insert(var.clone(), Some(t));
                 }
+                // la variabile della comprehension è visibile nell'espressione e nel filtro
+                let salvati = self.visible.clone();
+                self.visible.insert(var.clone());
                 let body = self.expr(expr)?;
                 let cond_rust = match cond {
                     Some(c) => Some(self.expr(c)?),
                     None => None,
                 };
+                self.visible = salvati;
                 match prev {
                     Some(p) => {
                         self.cur_types.insert(var.clone(), p);
@@ -3580,6 +3806,12 @@ impl Codegen {
             }
             // i rami presi da una variabile si copiano (altrimenti la sorgente verrebbe "mossa")
             Expr::Ternary { cond, then, els } => Ok(format!(
+                "{}",
+                {
+                    self.check_cond(cond, "del ternario")?;
+                    String::new()
+                }
+            ) + &format!(
                 "(if ({}) {{ {} }} else {{ {} }})",
                 self.expr(cond)?,
                 self.arg(then)?,
@@ -3605,7 +3837,17 @@ impl Codegen {
                     Ok(format!("(({}).iter().any(|__e| *__e == ({})))", c, x))
                 }
             }
-            Expr::Try(inner) => Ok(format!("({})?", self.expr(inner)?)),
+            Expr::Try(inner) => {
+                if !self.cur_fallible {
+                    return Err(LogyxError::new(format!(
+                        "'?' propaga un errore, ma '{}' non può fallire: dichiarala '-> tipo | error' \
+                         oppure gestisci l'errore con match ok/err",
+                        self.cur_fn
+                    )));
+                }
+                self.result_ok = true;
+                Ok(format!("({})?", self.expr(inner)?))
+            }
             Expr::Lambda { .. } => Err(LogyxError::new(
                 "le lambda |…| … sono ammesse solo come argomento di map/filter/reduce",
             )),
@@ -3647,6 +3889,14 @@ impl Codegen {
                 Ok(format!("{}.{}.clone()", self.expr(target)?, name))
             }
             Expr::Call { callee, args } => {
+                if let Expr::Ident(n) = &**callee {
+                    if !result_ok && self.is_fallible_call(n) {
+                        return Err(LogyxError::new(format!(
+                            "'{n}' può fallire: gestisci l'errore con 'match … {{ ok v {{ … }} err e {{ … }} }}' \
+                             oppure propagalo con '?' (es. {n}(…)?)"
+                        )));
+                    }
+                }
                 // costruzione di variante enum con payload: E.Var(a, b) -> E::Var(a, b)
                 if let Expr::Field { target, name } = &**callee {
                     if let Expr::Ident(e) = &**target {
@@ -4376,6 +4626,17 @@ impl Codegen {
                             }
                         }
                         return Ok(format!("{}({})", name, a.join(", ")));
+                    }
+                }
+                if let Expr::Ident(n) = &**callee {
+                    let is_var = self.visible.contains(n) || self.cur_types.contains_key(n);
+                    if !is_var && !self.ptype.contains_key(n) {
+                        return Err(LogyxError::new(format!("funzione non definita: '{n}'")));
+                    }
+                    if is_var && !self.ptype.contains_key(n) {
+                        return Err(LogyxError::new(format!(
+                            "'{n}' non è una funzione: non si può chiamare"
+                        )));
                     }
                 }
                 let mut a = Vec::new();

@@ -85,6 +85,19 @@ def cmd_serve(path, port):
     return 0
 
 
+def _errore_interno(path, stderr):
+    """Errore di rustc/cargo sul codice generato: mai il testo di Rust a schermo (dettagli in
+    <programma>.rustc.log; con LOGYX_RUSTC=1 anche a schermo)."""
+    log = os.path.splitext(path)[0] + ".rustc.log"
+    with open(log, "w", encoding="utf-8") as f:
+        f.write(stderr)
+    if os.environ.get("LOGYX_RUSTC") == "1":
+        print(stderr, file=sys.stderr)
+    print("Errore: errore interno del compilatore: il codice generato per questo programma non "
+          "compila. È un difetto di Logyx, non del tuo programma: segnalalo allegando il sorgente "
+          f"(dettagli tecnici in {log})", file=sys.stderr)
+
+
 def cmd_build(path):
     import shutil
     import subprocess
@@ -111,7 +124,7 @@ def cmd_build(path):
             comp = subprocess.run(["rustc", "-O", "-C", "overflow-checks=on", out_rs, "-o", binp],
                                   capture_output=True, text=True)
             if comp.returncode != 0:
-                print("rustc ha segnalato errori:\n" + comp.stderr, file=sys.stderr)
+                _errore_interno(path, comp.stderr)
                 return 1
             print("──── esecuzione del binario nativo ────")
             run = subprocess.run([binp], capture_output=True, text=True)
@@ -139,7 +152,7 @@ def cmd_build(path):
         return 0
     comp = subprocess.run(["cargo", "build", "--release"], cwd=cdir, capture_output=True, text=True)
     if comp.returncode != 0:
-        print("cargo ha segnalato errori:\n" + comp.stderr, file=sys.stderr)
+        _errore_interno(path, comp.stderr)
         return 1
     print("──── esecuzione del binario nativo ────")
     run = subprocess.run([os.path.join(cdir, "target", "release", "logyxprog")],

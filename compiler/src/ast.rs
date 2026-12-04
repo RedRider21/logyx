@@ -85,6 +85,9 @@ pub enum Expr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
+    /// Riga del sorgente dell'istruzione che segue (per i messaggi d'errore). Non
+    /// produce codice; `logyxc parse` non la mostra.
+    Line(usize),
     Decl { name: String, value: Expr, is_const: bool, ty: Option<String> },
     Assign { target: Expr, value: Expr },
     /// Destructuring di una tupla: `a, b = espressione`.
@@ -167,4 +170,63 @@ pub enum Item {
     Route { path: String, body: Vec<Stmt> },
     /// `enum Nome { VarA, VarB(tipo, …), … }` — varianti con payload posizionale opzionale.
     Enum { name: String, variants: Vec<(String, Vec<TypeRef>)> },
+}
+
+/// Toglie i marcatori di riga (`Stmt::Line`) da un blocco, anche annidati: la forma
+/// "pulita" dell'albero, quella stampata da `logyxc parse`.
+pub fn without_lines(stmts: &[Stmt]) -> Vec<Stmt> {
+    stmts
+        .iter()
+        .filter(|s| !matches!(s, Stmt::Line(_)))
+        .map(|s| match s {
+            Stmt::If { cond, then_block, else_block } => Stmt::If {
+                cond: cond.clone(),
+                then_block: without_lines(then_block),
+                else_block: else_block.as_ref().map(|b| without_lines(b)),
+            },
+            Stmt::While { cond, body } => Stmt::While { cond: cond.clone(), body: without_lines(body) },
+            Stmt::For { var, iterable, body, index } => Stmt::For {
+                var: var.clone(),
+                iterable: iterable.clone(),
+                body: without_lines(body),
+                index: index.clone(),
+            },
+            Stmt::Match { subject, ok_var, ok_block, err_var, err_block } => Stmt::Match {
+                subject: subject.clone(),
+                ok_var: ok_var.clone(),
+                ok_block: without_lines(ok_block),
+                err_var: err_var.clone(),
+                err_block: without_lines(err_block),
+            },
+            Stmt::MatchValue { subject, cases, else_block } => Stmt::MatchValue {
+                subject: subject.clone(),
+                cases: cases.iter().map(|(p, b)| (p.clone(), without_lines(b))).collect(),
+                else_block: else_block.as_ref().map(|b| without_lines(b)),
+            },
+            Stmt::MatchEnum { subject, cases, else_block } => Stmt::MatchEnum {
+                subject: subject.clone(),
+                cases: cases
+                    .iter()
+                    .map(|c| EnumCase { variant: c.variant.clone(), binds: c.binds.clone(), block: without_lines(&c.block) })
+                    .collect(),
+                else_block: else_block.as_ref().map(|b| without_lines(b)),
+            },
+            Stmt::Func(f) => Stmt::Func(function_without_lines(f)),
+            other => other.clone(),
+        })
+        .collect()
+}
+
+pub fn function_without_lines(f: &Function) -> Function {
+    Function { name: f.name.clone(), params: f.params.clone(), ret: f.ret.clone(), body: without_lines(&f.body) }
+}
+
+/// L'elemento di primo livello senza marcatori di riga.
+pub fn item_without_lines(it: &Item) -> Item {
+    match it {
+        Item::Func(f) => Item::Func(function_without_lines(f)),
+        Item::Route { path, body } => Item::Route { path: path.clone(), body: without_lines(body) },
+        Item::Stmt(s) => Item::Stmt(without_lines(std::slice::from_ref(s)).pop().unwrap_or(Stmt::Break)),
+        other => other.clone(),
+    }
 }

@@ -236,10 +236,7 @@ unsafe fn __logyx_recv_str(ptr: i32) -> String {
         .output()
         .map_err(|e| error::LogyxError::new(format!("cargo: {e}")))?;
     if !comp.status.success() {
-        return Err(error::LogyxError::new(format!(
-            "cargo ha segnalato errori:\n{}",
-            String::from_utf8_lossy(&comp.stderr)
-        )));
+        return Err(errore_interno(path, &comp.stderr));
     }
     let wasm_src = format!("{dir}/target/wasm32-unknown-unknown/release/logyxwasm.wasm");
     let base = strip_ext(path);
@@ -447,10 +444,7 @@ fn run_render(path: &str, route_path: &str) -> Result<(), error::LogyxError> {
         .output()
         .map_err(|e| error::LogyxError::new(format!("rustc: {e}")))?;
     if !comp.status.success() {
-        return Err(error::LogyxError::new(format!(
-            "rustc ha segnalato errori:\n{}",
-            String::from_utf8_lossy(&comp.stderr)
-        )));
+        return Err(errore_interno(path, &comp.stderr));
     }
     let run = std::process::Command::new(&bin)
         .arg(route_path)
@@ -486,10 +480,7 @@ fn build_rustc(path: &str, rust: &str, harden: bool) -> Result<(), error::LogyxE
         .output()
         .map_err(|e| error::LogyxError::new(format!("rustc: {e}")))?;
     if !comp.status.success() {
-        return Err(error::LogyxError::new(format!(
-            "rustc ha segnalato errori:\n{}",
-            String::from_utf8_lossy(&comp.stderr)
-        )));
+        return Err(errore_interno(path, &comp.stderr));
     }
     if harden {
         write_checksum(&bin);
@@ -554,10 +545,7 @@ fn compile_server(path: &str) -> Result<String, error::LogyxError> {
         .output()
         .map_err(|e| error::LogyxError::new(format!("cargo: {e}")))?;
     if !comp.status.success() {
-        return Err(error::LogyxError::new(format!(
-            "cargo ha segnalato errori:\n{}",
-            String::from_utf8_lossy(&comp.stderr)
-        )));
+        return Err(errore_interno(path, &comp.stderr));
     }
     Ok(format!("{dir}/target/release/logyxserver"))
 }
@@ -624,10 +612,7 @@ fn build_cargo(
         .output()
         .map_err(|e| error::LogyxError::new(format!("cargo: {e}")))?;
     if !comp.status.success() {
-        return Err(error::LogyxError::new(format!(
-            "cargo ha segnalato errori:\n{}",
-            String::from_utf8_lossy(&comp.stderr)
-        )));
+        return Err(errore_interno(path, &comp.stderr));
     }
     if harden {
         write_checksum(&format!("{dir}/target/release/logyxprog"));
@@ -646,6 +631,30 @@ fn which(cmd: &str) -> bool {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Errore di `rustc`/`cargo` sul codice generato: non si mostra mai il testo di Rust
+/// (è un difetto di Logyx, non del programma). I dettagli vanno in `<programma>.rustc.log`;
+/// con la variabile d'ambiente LOGYX_RUSTC=1 si vedono anche a schermo.
+fn errore_interno(path: &str, stderr: &[u8]) -> error::LogyxError {
+    let testo = String::from_utf8_lossy(stderr).to_string();
+    let log = format!("{}.rustc.log", strip_ext(path));
+    let _ = std::fs::write(&log, &testo);
+    if std::env::var("LOGYX_RUSTC").map_or(false, |v| v == "1") {
+        eprintln!("{testo}");
+    }
+    let rete = ["failed to download", "Unable to update registry", "failed to get", "Couldn't resolve host"];
+    if rete.iter().any(|r| testo.contains(r)) {
+        return error::LogyxError::new(format!(
+            "impossibile scaricare le librerie (crate) che il programma usa: la prima compilazione \
+             richiede la connessione a Internet (dettagli in {log})"
+        ));
+    }
+    error::LogyxError::new(format!(
+        "errore interno del compilatore: il codice generato per questo programma non compila. \
+         È un difetto di Logyx, non del tuo programma: segnalalo allegando il sorgente \
+         (dettagli tecnici in {log})"
+    ))
 }
 
 fn strip_ext(path: &str) -> String {
@@ -675,7 +684,8 @@ fn run_parse(path: &str) -> Result<(), error::LogyxError> {
     let toks = lexer::Lexer::new(&src, path).tokenize()?;
     let items = parser::Parser::new(toks, path.to_string()).parse()?;
     for it in &items {
-        println!("{it:#?}");
+        // i marcatori di riga servono ai messaggi d'errore, non alla forma dell'albero
+        println!("{:#?}", ast::item_without_lines(it));
     }
     Ok(())
 }
