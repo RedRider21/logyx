@@ -146,9 +146,9 @@ compilato — proprio ciò che fa sembrare un linguaggio poco intuitivo. Vanno r
 
 | Trappola | Oggi | Scelta consigliata |
 | --- | --- | --- |
-| Una funzione modifica una lista ricevuta (`push(xs, 99)`) | interprete: modifica la lista del chiamante; compilato: errore di Rust | **collezioni passate per riferimento** (come Python, JavaScript, le slice di Go): stessa semantica ovunque; nel nativo `&mut` dove la funzione modifica, `&` dove legge (è anche il passo "prestazioni") |
-| `1 + 2.5`, `n * 1.5` con `n` intero | interprete: `3.5`; compilato: errore di Rust | **promozione automatica** int → float nelle operazioni miste (come Python/JavaScript; Go la vieta, ma è una delle sue rigidità più criticate) |
-| `fn eco(x) { return x }` senza tipo | interprete: funziona; compilato: "aggiungi l'annotazione" | **inferenza anche dalle chiamate**: il tipo del parametro si deduce dagli argomenti con cui la funzione viene chiamata |
+| ✅ Una funzione modifica una lista ricevuta (`push(xs, 99)`) | **fatto 2026-12-04**: identico nei tre backend (prima: interprete sì, compilato errore di Rust) | **collezioni passate per riferimento** (come Python, JavaScript, le slice di Go): stessa semantica ovunque; nel nativo `&mut` dove la funzione modifica, `&` dove legge (è anche il passo "prestazioni"); **assegnazione = copia** (niente alias a sorpresa); riassegnare un parametro collezione = errore chiaro |
+| ✅ `1 + 2.5`, `n * 1.5` con `n` intero | **fatto 2026-12-04**: promozione in operazioni, confronti, variabili, ritorni, argomenti, campi, liste | **promozione automatica** int → float nelle operazioni miste (come Python/JavaScript; Go la vieta, ma è una delle sue rigidità più criticate) |
+| ✅ `fn eco(x) { return x }` senza tipo | **fatto 2026-12-04**: il tipo si deduce dagli argomenti delle chiamate | **inferenza anche dalle chiamate**: il tipo del parametro si deduce dagli argomenti con cui la funzione viene chiamata |
 
 Altri attriti minori, nello stesso blocco: graffe dentro le stringhe da scrivere `\{` (proporre stringhe
 "grezze" senza interpolazione, es. per il JSON), `print` con un solo argomento (ammetterne più d'uno),
@@ -181,8 +181,9 @@ in Logyx, 87/87 a specchio).
    (vedi Piano 2). **Audit dei comandi completato.**
 2. **Audit di cybersecurity** (richiesto 2026-10-25; si fa quando lo dice l'utente): memory-safety,
    panic, iniezioni in `run`/SQL/HTML, percorsi file, ricorsione profonda, hardening dei binari.
-3. **Piano verso il primo piano** (sopra), **funzionalità prima**: **facilità d'uso** (collezioni per
-   riferimento, promozione int → float, inferenza dalle chiamate) → errori sempre di Logyx → metodi e
+3. **Piano verso il primo piano** (sopra), **funzionalità prima**: **facilità d'uso** ✅ (collezioni per
+   riferimento, promozione int → float, inferenza dalle chiamate; restano gli attriti minori: stringhe
+   grezze, `print` con più argomenti, avviso sul `?`) → errori sempre di Logyx → metodi e
    interfacce → concorrenza → generici → prestazioni (riferimenti, benchmark contro Go) → libreria
    standard → strumenti (`fmt`, `test`, LSP) → pacchetti → specifica e stabilità.
 4. **Self-hosting fasi 3+** (inferenza, generazione, poi backend proprio): conviene **dopo** le nuove

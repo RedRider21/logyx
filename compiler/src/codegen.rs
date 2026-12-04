@@ -1283,6 +1283,7 @@ impl Codegen {
                         Expr::Call { callee, .. } if matches!(&**callee, Expr::Ident(n) if n == "range") => {
                             Some("int".to_string())
                         }
+                        Expr::List(els) => self.elems_type(els),
                         _ => self
                             .type_of(iterable, types)
                             .as_deref()

@@ -77,11 +77,20 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
-> **PROSSIMO (concordato con la scaletta, 2026-12-04): blocco "Facilità d'uso"** della ROADMAP — 3
-> trappole verificate (funzionano nell'interprete, NON nel compilato): (1) funzione che modifica una
-> lista ricevuta → collezioni per RIFERIMENTO (`&mut`/`&` nel nativo); (2) `1 + 2.5` → promozione
-> int→float; (3) `fn eco(x)` senza tipo → inferenza dei parametri anche dagli argomenti delle chiamate.
-> Poi errori sempre di Logyx, metodi/interfacce, concorrenza, generici… Cyber: quando lo dice l'utente.
+> **2026-12-04 — BLOCCO "FACILITÀ D'USO" FATTO (le 3 trappole):**
+> (1) inferenza dei parametri dagli argomenti delle chiamate (`call_site_type`; visitatore
+> `calls_in_stmts/expr` nel compilatore, `_find_calls` nel transpiler); (2) promozione int→float
+> (`coerce`/`_coerce`, `unify_local` sui locali, `local_final`, ritorni misti, argomenti, campi,
+> liste; for-var tipizzata in collect_local_types; interprete: `_promuovi` su param/ritorni/campi
+> dichiarati float, liste miste → float); (3) collezioni per RIFERIMENTO ai parametri
+> (`compute_param_modes`: 1=`&`, 2=`&mut` a punto fisso; Ident di un ref param → `(*xs)`; chiamate
+> via `arg_for`; varargs con `&`/`&mut vec![…]`), ASSEGNAZIONE = COPIA (interprete: `_valore`/`_salva`
+> con deepcopy quando il valore viene da variabile/elemento/campo, anche push/insert/add, for-var,
+> letterali, record, return), riassegnare un param collezione = errore (`param_riassegnato` /
+> `_PARAM_RIASSEGNATO`, Environment.params). Esempi native_misti, native_riferimenti; conformance 80/80.
+> Effetto collaterale: parser self-hosted nativo ~2,5× più veloce (token per riferimento).
+> **PROSSIMO:** attriti minori (stringhe grezze, print con più argomenti, avviso `?`), poi errori sempre
+> di Logyx, metodi/interfacce, concorrenza, generici… Cyber: quando lo dice l'utente.
 >
 > **2026-12-04 — AUDIT PARTE 4 (completezza) FATTA → AUDIT DEI COMANDI COMPLETATO.**
 > - Letterali: `1e21`/`2.5e-3`, `0xFF`/`0b1010`/`0o17`, separatori `_` (3 lexer + lexer Logyx; cifre

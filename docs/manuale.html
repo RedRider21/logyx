@@ -282,6 +282,10 @@ tipo collezione/tupla nel backend tipizzato. Esempio <code>examples/native_globa
 </ul>
 <h3 id="numeri-ed-errori-di-esecuzione-le-regole-uguali-in-interprete-e-compilato">Numeri ed errori di esecuzione: le regole (uguali in interprete e compilato)</h3>
 <ul>
+<li><strong>Interi e float insieme</strong>: in un'operazione con un float l'intero diventa float in automatico
+  (<code>1 + 2.5</code> = <code>3.5</code>, <code>n * 1.5</code>, confronti, variabili che ricevono sia interi sia float come un totale
+  che parte da <code>0</code>, ritorni misti, argomenti/campi dichiarati <code>float</code>, liste <code>[1, 2.5]</code>). Fra <strong>due
+  interi</strong> <code>/</code> resta la divisione intera (<code>7 / 2</code> = <code>3</code>): per il decimale <code>float(7) / 2</code> = <code>3.5</code>.</li>
 <li><strong>Interi a 64 bit verificati</strong>: un risultato fuori da −9223372036854775808…9223372036854775807 non
   "ricomincia da capo" in silenzio ma ferma il programma con <code>Errore: overflow intero</code> (vale per <code>+ - *</code>,
   <code>**</code>, <code>abs</code>, il meno unario). Fra interi <code>/</code> tronca verso zero, <code>%</code> ha il segno del dividendo; dividere
@@ -339,6 +343,20 @@ fn doppio(n) { return n * 2 }   // tipi opzionali
 fn main() { print(saluta(&quot;mondo&quot;)) }
 </code></pre>
 <p>Se esiste <code>main()</code>, viene chiamata automaticamente.</p>
+<p><strong>Tipi dedotti.</strong> I tipi di parametri e ritorno si possono omettere: si deducono dall'uso nel corpo e,
+se non basta, <strong>dagli argomenti delle chiamate</strong> (<code>fn eco(x) { return x }</code> chiamata con <code>eco("ciao")</code>
+→ <code>x</code> è <code>string</code>). L'annotazione serve solo se le chiamate usano tipi diversi.</p>
+<p><strong>Collezioni e funzioni.</strong> Una lista, una mappa o un insieme passati a una funzione sono <strong>quelli del
+chiamante</strong>: la funzione può modificarli (come in Python e JavaScript). Un'<strong>assegnazione</strong> <code>b = a</code>
+invece fa una <strong>copia</strong> indipendente (niente modifiche a sorpresa). Riassegnare un parametro
+collezione (<code>xs = [...]</code>) è un errore: si usa una variabile nuova. Nel compilato le collezioni passano
+per riferimento senza copie (<code>&amp;</code>, o <code>&amp;mut</code> se la funzione le modifica): è anche più veloce.</p>
+<pre><code>fn aggiungi(xs: [int]) { push(xs, 99) }
+a = [1, 2]
+aggiungi(a)      // a = [1, 2, 99]
+b = a            // copia
+push(b, 5)       // a resta [1, 2, 99]
+</code></pre>
 <p><strong>Parametri con valore di default.</strong> Un parametro può avere un valore di default (<code>p = espressione</code>);
 gli argomenti in coda si possono allora omettere nella chiamata. I parametri con default devono stare
 <strong>in fondo</strong> alla lista. Il tipo, se non annotato, è dedotto dal valore di default.</p>

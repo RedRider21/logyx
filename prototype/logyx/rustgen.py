@@ -1002,6 +1002,8 @@ class RustTranspiler:
                 if (isinstance(it, N.Call) and isinstance(it.callee, N.Identifier)
                         and it.callee.name == "range"):
                     elem = "int"
+                elif type(it).__name__ == "ListLit":
+                    elem = self._elems_type(it.elements)
                 else:
                     elem = _list_inner(self._type_of(it, types))
                 if elem is not None:

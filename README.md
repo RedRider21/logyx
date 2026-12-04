@@ -65,7 +65,9 @@ priorità sono in `ROADMAP.md`.
 
 - **Nucleo**: variabili, `if`/`while`/`for` (anche con **indice** `for i, x in …`), `break`/`continue`,
   operatori composti, `match`, interpolazione di stringhe, inferenza dei tipi.
-- **Funzioni**: tipi opzionali e dedotti, **parametri con default**, **varargs** (`resto: tipo...`),
+- **Funzioni**: tipi opzionali e dedotti (anche dagli argomenti delle chiamate), collezioni passate
+  **per riferimento** (la funzione lavora sulla lista del chiamante; `b = a` invece copia), interi e
+  float insieme con **promozione automatica**, **parametri con default**, **varargs** (`resto: tipo...`),
   **lambda/closure** e valori funzione (passabili, ritornabili, assegnabili a variabile).
 - **Tipi dati**: **record**, **enum** (con payload e `match` con binding), **tuple** con ritorni multipli
   e destructuring (`a, b = f()`), liste e mappe (anche come parametro/ritorno di funzione).

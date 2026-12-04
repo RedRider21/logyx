@@ -128,6 +128,10 @@ tipo collezione/tupla nel backend tipizzato. Esempio `examples/native_globals.lo
 
 ### Numeri ed errori di esecuzione: le regole (uguali in interprete e compilato)
 
+- **Interi e float insieme**: in un'operazione con un float l'intero diventa float in automatico
+  (`1 + 2.5` = `3.5`, `n * 1.5`, confronti, variabili che ricevono sia interi sia float come un totale
+  che parte da `0`, ritorni misti, argomenti/campi dichiarati `float`, liste `[1, 2.5]`). Fra **due
+  interi** `/` resta la divisione intera (`7 / 2` = `3`): per il decimale `float(7) / 2` = `3.5`.
 - **Interi a 64 bit verificati**: un risultato fuori da −9223372036854775808…9223372036854775807 non
   "ricomincia da capo" in silenzio ma ferma il programma con `Errore: overflow intero` (vale per `+ - *`,
   `**`, `abs`, il meno unario). Fra interi `/` tronca verso zero, `%` ha il segno del dividendo; dividere
@@ -203,6 +207,24 @@ fn main() { print(saluta("mondo")) }
 ```
 
 Se esiste `main()`, viene chiamata automaticamente.
+
+**Tipi dedotti.** I tipi di parametri e ritorno si possono omettere: si deducono dall'uso nel corpo e,
+se non basta, **dagli argomenti delle chiamate** (`fn eco(x) { return x }` chiamata con `eco("ciao")`
+→ `x` è `string`). L'annotazione serve solo se le chiamate usano tipi diversi.
+
+**Collezioni e funzioni.** Una lista, una mappa o un insieme passati a una funzione sono **quelli del
+chiamante**: la funzione può modificarli (come in Python e JavaScript). Un'**assegnazione** `b = a`
+invece fa una **copia** indipendente (niente modifiche a sorpresa). Riassegnare un parametro
+collezione (`xs = [...]`) è un errore: si usa una variabile nuova. Nel compilato le collezioni passano
+per riferimento senza copie (`&`, o `&mut` se la funzione le modifica): è anche più veloce.
+
+```
+fn aggiungi(xs: [int]) { push(xs, 99) }
+a = [1, 2]
+aggiungi(a)      // a = [1, 2, 99]
+b = a            // copia
+push(b, 5)       // a resta [1, 2, 99]
+```
 
 **Parametri con valore di default.** Un parametro può avere un valore di default (`p = espressione`);
 gli argomenti in coda si possono allora omettere nella chiamata. I parametri con default devono stare

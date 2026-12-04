@@ -36,6 +36,16 @@ errore con indice e lunghezza; `substring`/`slice` tolleranti), errori di esecuz
 `Errore: <motivo>` con codice d'uscita 1, identici in interprete e compilato. Un errore in una route
 non ferma il server (risposta 500). Verificato da `tests/limiti.sh`.
 
+### Collezioni, assegnazione e numeri misti (decisi 2026-12-04, "facilità d'uso")
+
+- Le collezioni (liste, mappe, insiemi) passate a una funzione sono **quelle del chiamante** (riferimento,
+  come Python/JavaScript); nel nativo `&mut` se la funzione le modifica (analisi a punto fisso anche
+  attraverso altre funzioni), `&` se le legge. Riassegnare un parametro collezione è un errore.
+- **Assegnare copia** (`b = a`, come PHP/Swift): niente alias a sorpresa; vale anche per i valori
+  inseriti in collezioni e record e per la variabile del `for`.
+- **Promozione int → float** nelle operazioni miste; fra due interi `/` resta la divisione intera.
+- I tipi dei parametri si deducono anche dagli **argomenti delle chiamate**.
+
 ## Versione 0 e piano di bootstrap
 
 Logyx è alla **versione 0**. Python e Rust, che compaiono in questa fase, sono **impalcature
