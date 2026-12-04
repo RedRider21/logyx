@@ -77,6 +77,19 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **▶ RIPARTIRE DA QUI (prossimo collegamento): CONCORRENZA — punto 3 del "Piano verso un linguaggio di
+> primo piano" (ROADMAP).** Tutto pubblicato su GitHub + Pages il 2026-12-05 (b9e7520). Bozza di disegno
+> da proporre all'utente prima di scrivere codice:
+> - `spawn f(args)` avvia un compito in parallelo (come `go f()`), restituisce un handle; `attendi(h)`
+>   (join) dà il risultato; canali `c = canale()`, `invia(c, v)`, `ricevi(c)` (come i chan di Go).
+> - Sicurezza come Rust: niente dati condivisi modificabili fra compiti (si passano copie / messaggi
+>   sui canali) → nessuna data race per costruzione.
+> - Nativo: `std::thread` + `std::sync::mpsc` (o crossbeam) — niente async nel v1; interprete:
+>   `threading` + `queue.Queue`. Determinismo nei test: risultati raccolti via canale/attendi.
+> - Casi d'uso guida: server HTTP che gestisce più richieste insieme; calcolo parallelo su una lista.
+> - Poi (piano): generici → prestazioni/benchmark vs Go → stdlib → strumenti (fmt/test/LSP) → pacchetti.
+> - Cybersecurity: solo quando lo chiede l'utente. GitHub: chiedere prima di pubblicare (regola ufficio).
+>
 > **2026-12-05 — METODI E INTERFACCE (punto 2 del piano vs Go) FATTO:** sintassi `fn Tipo.nome(…)` (AST:
 > Function "Tipo.nome" con Param self implicito), `interface Nome { m(p…) -> T … }` (Item::Interface /
 > N.InterfaceDef, parola contestuale), assegnazione a campi (`p.x = v`, annidata e su elementi). Interprete:
