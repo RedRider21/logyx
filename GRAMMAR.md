@@ -124,7 +124,7 @@ route "/" {
 
 ```
 programma    := elemento*
-elemento     := funzione | route | dichiarazione | import | record | enum | useRust | externRust
+elemento     := funzione | route | dichiarazione | import | record | enum | interfaccia | useRust | externRust
 import       := "import" STRINGA           // percorso di un file .logyx
 record       := "record" IDENT "{" campo ("," campo)* "}"
 campo        := IDENT ":" tipo
@@ -134,7 +134,10 @@ useRust      := "use" "rust" STRINGA "=" STRINGA               // dipendenza cra
 externRust   := "extern" "rust" "fn" IDENT "(" parametri ")" "->" tipo "=" STRINGA  // corpo Rust
 // costruzione: Nome(v1, v2, ...) posizionale · accesso campo: espressione "." IDENT
 
-funzione     := "fn" IDENT "(" parametri? ")" ("->" tipo)? blocco
+funzione     := "fn" IDENT ("." IDENT)? "(" parametri? ")" ("->" tipo)? blocco
+                // "fn Tipo.nome(…)" = METODO: self (il valore su cui si chiama) è implicito
+interfaccia  := "interface" IDENT "{" (IDENT "(" parametri? ")" ("->" tipo)? ","?)* "}"
+                // "interface" è contestuale; un record la soddisfa se ha tutti quei metodi
 parametri    := parametro ("," parametro)*
 parametro    := IDENT (":" tipo)? ("...")? ("=" espressione)?   // "..." = varargs (solo l'ultimo); default in coda
 
@@ -142,7 +145,7 @@ route        := "route" STRINGA ("(" IDENT ")")? blocco
 
 dichiarazione:= ("const")? IDENT (":" tipo)? "=" espressione
 assegnazione := bersaglio ("=" | "+=" | "-=" | "*=" | "/=" | "%=") espressione
-bersaglio    := IDENT | IDENT "[" espressione "]"
+bersaglio    := IDENT ( "[" espressione "]" | "." IDENT )*     // xs[i], p.x, gente[0].casa.citta
 
 blocco       := "{" istruzione* "}"
 istruzione   := dichiarazione | assegnazione | destructuring | if | while | for

@@ -36,6 +36,16 @@ errore con indice e lunghezza; `substring`/`slice` tolleranti), errori di esecuz
 `Errore: <motivo>` con codice d'uscita 1, identici in interprete e compilato. Un errore in una route
 non ferma il server (risposta 500). Verificato da `tests/limiti.sh`.
 
+### Metodi e interfacce (2026-12-05)
+
+Niente classi né ereditarietà: **record + metodi + interfacce implicite** (stile Go/Rust). Un metodo è
+`fn Tipo.nome(…)` con `self` implicito (nel compilatore: funzione `Tipo__nome` con `self` per `&`/`&mut`
+secondo se lo modifica). I campi si modificano (`p.x = v`); i record passano per riferimento alle
+funzioni, `b = a` copia (stessa regola delle collezioni). Le interfacce sono soddisfatte implicitamente
+da ogni record che ha i metodi richiesti; nel nativo diventano trait (`Rc<dyn I>` per i valori, `&dyn I`
+per i parametri); tramite interfaccia i metodi sono in sola lettura. Il **transpiler Python è congelato**
+(le novità vivono nell'interprete e in `logyxc`, le due nature del linguaggio).
+
 ### Errori del compilatore (2026-12-05)
 
 Ogni errore è di Logyx, con riga e funzione: l'albero sintattico del compilatore porta un marcatore di

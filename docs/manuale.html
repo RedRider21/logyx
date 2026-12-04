@@ -468,6 +468,50 @@ fn main() {
 <li>I record possono stare in <strong>liste e mappe</strong>: <code>[Persona("Ada", 36), ...]</code>, <code>{"k": Persona(...)}</code>;
   si iterano, indicizzano e se ne accede ai campi (<code>gente[0].nome</code>, <code>for p in gente { p.eta }</code>). Vedi
   <code>examples/native_recordlist.logyx</code>.</li>
+<li><strong>Campi modificabili:</strong> <code>p.eta = 37</code>, anche annidati (<code>p.casa.citta = "Parigi"</code>) e sugli elementi di
+  liste e mappe (<code>gente[0].eta += 1</code>). Come per le collezioni, una funzione che riceve un record <strong>lavora
+  sull'originale</strong> (può modificarlo), mentre <code>b = a</code> fa una <strong>copia</strong> indipendente.</li>
+</ul>
+<h3 id="metodi">Metodi ✅</h3>
+<p>Un <strong>metodo</strong> si definisce con <code>fn Tipo.nome(…)</code>: dentro, <code>self</code> è il valore su cui viene chiamato (non
+si dichiara). Si chiama con <code>valore.nome(…)</code>. Vale per i record e per gli enum.</p>
+<pre><code>record Persona { nome: string, eta: int }
+
+fn Persona.saluto() -&gt; string { return &quot;Ciao, sono {self.nome}&quot; }
+fn Persona.compleanno() { self.eta += 1 }          // modifica il record del chiamante
+
+ada = Persona(&quot;Ada&quot;, 36)
+ada.compleanno()
+print(ada.saluto(), ada.eta)                       // Ciao, sono Ada 37
+gente[0].compleanno()                              // modifica l'elemento della lista
+</code></pre>
+<p>Nel compilato un metodo è una funzione che riceve <code>self</code> per riferimento: <code>&amp;</code> se lo legge soltanto,
+<code>&amp;mut</code> se lo modifica. Vedi <code>examples/native_metodi.logyx</code>.</p>
+<h3 id="interfacce">Interfacce ✅</h3>
+<p>Un'<strong>interfaccia</strong> elenca dei metodi; un record la <strong>soddisfa da solo</strong> se li ha tutti, come in Go (non
+si scrive "implements"). Una variabile, una lista o un parametro di tipo interfaccia accettano qualsiasi
+record che la soddisfa: è il <strong>polimorfismo</strong> di Logyx.</p>
+<pre><code>interface Forma {
+    area() -&gt; float
+    nome() -&gt; string
+}
+fn Cerchio.area() -&gt; float { return 3.14159 * self.r * self.r }
+fn Cerchio.nome() -&gt; string { return &quot;cerchio&quot; }
+// … stessi metodi per Rettangolo e Quadrato …
+
+fn descrivi(f: Forma) -&gt; string { return f.nome() + &quot; di area &quot; + fixed(f.area(), 2) }
+
+forme: [Forma] = [Cerchio(1.0), Rettangolo(2.0, 3.0)]   // record diversi nella stessa lista
+push(forme, Quadrato(2.5))
+for f in forme { print(descrivi(f)) }
+</code></pre>
+<ul>
+<li><code>interface</code> è una parola contestuale (come <code>route</code>): si può ancora usare come nome di variabile.</li>
+<li>Tramite un'interfaccia i metodi possono solo <strong>leggere</strong> il record: un metodo che modifica <code>self</code>
+  non è utilizzabile da un valore di tipo interfaccia (errore chiaro). Il compilatore verifica anche
+  che il record abbia tutti i metodi con i tipi di ritorno giusti.</li>
+<li>Nel compilato le interfacce diventano <strong>trait</strong> di Rust (valori <code>Rc&lt;dyn Interfaccia&gt;</code>, parametri
+  <code>&amp;dyn Interfaccia</code>). Vedi <code>examples/native_interfacce.logyx</code>.</li>
 </ul>
 <h3 id="enum">Enum ✅</h3>
 <p>Un <code>enum</code> è un tipo con un insieme chiuso di <strong>varianti</strong>. Le varianti possono avere un <strong>payload</strong>

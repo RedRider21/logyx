@@ -27,6 +27,9 @@ ESCLUSE = {
     "eprint": "scrive sullo stderr (verificato da tests/limiti.sh)",
     "exit / sleep / clock_ms": "tempi ed uscita dal programma (verificati a parte)",
 }
+# voci arrivate dopo il congelamento del transpiler Python (2026-12): confronto fra
+# interprete e compilatore logyxc soltanto
+SENZA_TRANSPILER = {"Campi modificabili", "Metodi", "Interfacce"}
 
 
 def voci():
@@ -89,8 +92,8 @@ def main():
             # tutto gira nella cartella temporanea: i file scritti dagli esempi restano lì
             main_py = os.path.join(ROOT, "prototype", "main.py")
             it = esegui(["python3", main_py, f], tmp)
-            py = nativo(esegui(["python3", main_py, "build", f], tmp))
             rs = nativo(esegui([LOGYXC, "build", f], tmp))
+            py = rs if v["name"] in SENZA_TRANSPILER else nativo(esegui(["python3", main_py, "build", f], tmp))
             errore = any(x.startswith(("Errore", "NON COMPILA", "TIMEOUT")) for x in (it, py, rs))
             atteso_ok = v["out"] is None or it == v["out"].strip()
             if it == py == rs and not errore and atteso_ok:

@@ -77,6 +77,21 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **2026-12-05 — METODI E INTERFACCE (punto 2 del piano vs Go) FATTO:** sintassi `fn Tipo.nome(…)` (AST:
+> Function "Tipo.nome" con Param self implicito), `interface Nome { m(p…) -> T … }` (Item::Interface /
+> N.InterfaceDef, parola contestuale), assegnazione a campi (`p.x = v`, annidata e su elementi). Interprete:
+> `_method_call` (Tipo.nome dai globali), field assign con `_promuovi`, RecordValue copiato (`_salva`) e
+> per riferimento ai parametri. Compilatore: record = tipo per riferimento ai parametri (`&`/`&mut`;
+> `mutates` vede campi assegnati e metodi che modificano self via visitatore con ricevente);
+> `rust_fn` ("." → "__"), `rust_var` (self → __self); `method_call` → chiamata "Tipo.m" (riusa controlli)
+> o metodo di trait; `interface_code` (trait + impl automatica + `__lx` per la stampa), valori
+> `Rc<dyn I>` e parametri `&dyn I` (`&*(…)` se già interfaccia); `coerce` record→interfaccia; `place()`
+> per posti modificabili (elementi di lista/mappa con indice calcolato prima, campi); for-var `mut` se
+> modificata. Errori: metodo inesistente, interfaccia non soddisfatta, campo del tipo sbagliato, metodo
+> che modifica tramite interfaccia (errori 29/29). **Transpiler Python CONGELATO** (errore chiaro su
+> metodi/interfacce; conformance: `SENZA_TRANSPILER`). Esempi native_metodi, native_interfacce; 83/83.
+> **PROSSIMO:** concorrenza (punto 3 del piano). Cyber: quando lo dice l'utente.
+>
 > **2026-12-05 — ERRORI SEMPRE DI LOGYX (punto 1 del piano vs Go) FATTO:** marcatore `Stmt::Line` nel
 > parser Rust (riga per istruzione; `ast::item_without_lines` per `logyxc parse`); `locate()` in
 > func/route_fn aggiunge "riga N, in 'f'" a ogni errore del corpo. Controlli nel codegen (prudenti,

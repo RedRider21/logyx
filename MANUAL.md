@@ -338,6 +338,58 @@ fn main() {
 - I record possono stare in **liste e mappe**: `[Persona("Ada", 36), ...]`, `{"k": Persona(...)}`;
   si iterano, indicizzano e se ne accede ai campi (`gente[0].nome`, `for p in gente { p.eta }`). Vedi
   `examples/native_recordlist.logyx`.
+- **Campi modificabili:** `p.eta = 37`, anche annidati (`p.casa.citta = "Parigi"`) e sugli elementi di
+  liste e mappe (`gente[0].eta += 1`). Come per le collezioni, una funzione che riceve un record **lavora
+  sull'originale** (può modificarlo), mentre `b = a` fa una **copia** indipendente.
+
+### Metodi ✅
+
+Un **metodo** si definisce con `fn Tipo.nome(…)`: dentro, `self` è il valore su cui viene chiamato (non
+si dichiara). Si chiama con `valore.nome(…)`. Vale per i record e per gli enum.
+
+```
+record Persona { nome: string, eta: int }
+
+fn Persona.saluto() -> string { return "Ciao, sono {self.nome}" }
+fn Persona.compleanno() { self.eta += 1 }          // modifica il record del chiamante
+
+ada = Persona("Ada", 36)
+ada.compleanno()
+print(ada.saluto(), ada.eta)                       // Ciao, sono Ada 37
+gente[0].compleanno()                              // modifica l'elemento della lista
+```
+
+Nel compilato un metodo è una funzione che riceve `self` per riferimento: `&` se lo legge soltanto,
+`&mut` se lo modifica. Vedi `examples/native_metodi.logyx`.
+
+### Interfacce ✅
+
+Un'**interfaccia** elenca dei metodi; un record la **soddisfa da solo** se li ha tutti, come in Go (non
+si scrive "implements"). Una variabile, una lista o un parametro di tipo interfaccia accettano qualsiasi
+record che la soddisfa: è il **polimorfismo** di Logyx.
+
+```
+interface Forma {
+    area() -> float
+    nome() -> string
+}
+fn Cerchio.area() -> float { return 3.14159 * self.r * self.r }
+fn Cerchio.nome() -> string { return "cerchio" }
+// … stessi metodi per Rettangolo e Quadrato …
+
+fn descrivi(f: Forma) -> string { return f.nome() + " di area " + fixed(f.area(), 2) }
+
+forme: [Forma] = [Cerchio(1.0), Rettangolo(2.0, 3.0)]   // record diversi nella stessa lista
+push(forme, Quadrato(2.5))
+for f in forme { print(descrivi(f)) }
+```
+
+- `interface` è una parola contestuale (come `route`): si può ancora usare come nome di variabile.
+- Tramite un'interfaccia i metodi possono solo **leggere** il record: un metodo che modifica `self`
+  non è utilizzabile da un valore di tipo interfaccia (errore chiaro). Il compilatore verifica anche
+  che il record abbia tutti i metodi con i tipi di ritorno giusti.
+- Nel compilato le interfacce diventano **trait** di Rust (valori `Rc<dyn Interfaccia>`, parametri
+  `&dyn Interfaccia`). Vedi `examples/native_interfacce.logyx`.
 
 ### Enum ✅
 

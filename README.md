@@ -18,7 +18,7 @@ Il nome unisce la radice greca **λόγος** (parola, ragione, linguaggio) al s
 - **Estensione dei file:** `.logyx` (breve: `.lgx`)
 - **Autore:** Daniele Deplano (RedRider21)
 - **Licenza:** AGPL-3.0 (vedi `LICENSE`)
-- **Stato:** **versione 0** — linguaggio **client + server**, eseguibile **interpretato o compilato**: tre backend conformi (interprete Python, transpiler Python→Rust e **compilatore nativo `logyxc`** in Rust). In corso: self-hosting (lexer e parser già scritti in Logyx)
+- **Stato:** **versione 0** — linguaggio **client + server**, eseguibile **interpretato o compilato**: interprete e **compilatore nativo `logyxc`** conformi fra loro (più un transpiler Python→Rust prototipo, ora congelato). In corso: self-hosting (lexer e parser già scritti in Logyx)
 - **Sito:** https://redrider21.github.io/logyx/ · **Manuale online:** https://redrider21.github.io/logyx/manuale.html
 - **Documento di design online:** https://claude.ai/code/artifact/0aa46f19-cef5-4728-8e26-4b83867259cd
 
@@ -58,8 +58,8 @@ macchina — in cui **né Python né Rust resteranno una dipendenza**. Sono i po
 
 ## Cosa funziona già
 
-Tutto quanto segue è implementato e **conforme nei tre backend** (interprete, transpiler, compilatore
-nativo `logyxc`), salvo dove indicato. Il dettaglio con esempi è nel `MANUAL.md` e nel
+Tutto quanto segue è implementato e **conforme fra interprete e compilatore nativo `logyxc`** (e, per
+le funzionalità precedenti al 2026-12, anche nel transpiler prototipo, ora congelato), salvo dove indicato. Il dettaglio con esempi è nel `MANUAL.md` e nel
 [Riferimento del sito](https://redrider21.github.io/logyx/riferimento.html); la legenda ✅/🟡/⏳ e le
 priorità sono in `ROADMAP.md`.
 
@@ -69,8 +69,12 @@ priorità sono in `ROADMAP.md`.
   **per riferimento** (la funzione lavora sulla lista del chiamante; `b = a` invece copia), interi e
   float insieme con **promozione automatica**, **parametri con default**, **varargs** (`resto: tipo...`),
   **lambda/closure** e valori funzione (passabili, ritornabili, assegnabili a variabile).
-- **Tipi dati**: **record**, **enum** (con payload e `match` con binding), **tuple** con ritorni multipli
-  e destructuring (`a, b = f()`), liste e mappe (anche come parametro/ritorno di funzione).
+- **Tipi dati**: **record** (con campi modificabili), **enum** (con payload e `match` con binding),
+  **tuple** con ritorni multipli e destructuring (`a, b = f()`), liste e mappe (anche come
+  parametro/ritorno di funzione).
+- **Metodi e interfacce**: `fn Tipo.nome()` con `self` (su record ed enum), chiamati come `x.nome()`;
+  **interfacce implicite** come in Go (`interface Forma { area() -> float }`) per il polimorfismo,
+  anche in liste di record diversi.
 - **Collezioni ed espressioni**: liste, mappe, **insiemi** (`{a, b}`), **list comprehension**
   (`[x*2 for x in xs if x > 1]`), ternario `c ? a : b`, `x in coll`, esponente `**`, bit a bit
   (`& | ^ << >> ~`), `s[i]` su stringhe, **variabili/costanti globali**.
@@ -140,7 +144,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 | `design/` | Mini-design dei fronti grossi (collezioni, record, JSON, crate, web→WASM…) |
 | `prototype/` | Interprete/transpiler in Python (lexer, parser, interprete, rustgen) |
 | `compiler/` | Il compilatore vero in Rust (`logyxc`): lexer, parser, inferenza, backend |
-| `tests/` | `conformance.sh` (i tre backend danno lo stesso output su ogni esempio), `riferimento.sh` (ogni esempio della pagina di riferimento eseguito e verificato nei tre backend), `limiti.sh` (casi limite: overflow, divisione per zero, indici, float IEEE, errori uguali nei tre backend), `errori.sh` (25 errori di programmazione tipici: ognuno con il suo messaggio di Logyx, mai testo di Rust), `selfhost_*.sh` (self-hosting a specchio), smoke test WASM/server/DB |
+| `tests/` | `conformance.sh` (interprete e compilatore — e il transpiler congelato dove applicabile — danno lo stesso output su ogni esempio), `riferimento.sh` (ogni esempio della pagina di riferimento eseguito e verificato nei tre backend), `limiti.sh` (casi limite: overflow, divisione per zero, indici, float IEEE, errori uguali nei tre backend), `errori.sh` (29 errori di programmazione tipici: ognuno con il suo messaggio di Logyx, mai testo di Rust), `selfhost_*.sh` (self-hosting a specchio), smoke test WASM/server/DB |
 | `examples/` | Programmi di esempio `.logyx` |
 | `selfhost/` | Il compilatore di Logyx **scritto in Logyx** (self-hosting): lexer e parser fatti, verificati a specchio con `tests/selfhost_lexer.sh` e `tests/selfhost_parser.sh` |
 | `docs/` | Sito (GitHub Pages) e documenti esportati (es. il documento di design in `.md`/`.pdf`); git li versiona col resto, così restano con te quando cloni il progetto |
