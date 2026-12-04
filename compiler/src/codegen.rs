@@ -2719,16 +2719,32 @@ impl Codegen {
     }
 
     fn print_call(&mut self, args: &[Expr]) -> R<String> {
-        if args.len() != 1 {
-            return Err(LogyxError::new("print accetta un solo argomento"));
-        }
-        match &args[0] {
-            Expr::Str(parts) => {
-                let (fmt, fargs) = self.format(parts)?;
-                Ok(format!("println!({}{});", rust_str_lit(&fmt), fargs))
+        let (fmt, fargs) = self.print_format(args)?;
+        Ok(format!("println!({}{});", rust_str_lit(&fmt), fargs))
+    }
+
+    /// Formato di `print`/`eprint`: più argomenti separati da uno spazio (come Python),
+    /// nessun argomento = riga vuota.
+    fn print_format(&mut self, args: &[Expr]) -> R<(String, String)> {
+        let mut fmt = String::new();
+        let mut fargs = String::new();
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 {
+                fmt.push(' ');
             }
-            other => Ok(format!("println!(\"{{}}\", {});", self.show(other)?)),
+            match a {
+                Expr::Str(parts) => {
+                    let (f, fa) = self.format(parts)?;
+                    fmt += &f;
+                    fargs += &fa;
+                }
+                other => {
+                    fmt += "{}";
+                    fargs += &format!(", {}", self.show(other)?);
+                }
+            }
         }
+        Ok((fmt, fargs))
     }
 
     /// Espressione convertita al tipo atteso quando serve: un intero dove si attende un
@@ -3256,8 +3272,8 @@ impl Codegen {
                     format!("std::process::exit(({}) as i32)", self.expr(&args[0])?)
                 }
                 "eprint" => {
-                    arity(1, "eprint(valore)")?;
-                    format!("eprintln!(\"{{}}\", {})", self.show(&args[0])?)
+                    let (fmt, fargs) = self.print_format(args)?;
+                    format!("eprintln!({}{})", rust_str_lit(&fmt), fargs)
                 }
                 "sleep" => {
                     arity(1, "sleep(millisecondi)")?;

@@ -71,6 +71,9 @@ class Lexer:
             if c == '"':
                 self._string()
                 continue
+            if c == "'":
+                self._raw_string()
+                continue
             if c in _DIGITS:
                 self._number()
                 continue
@@ -151,6 +154,25 @@ class Lexer:
             self.tokens.append(Token(T.NIL, None, sl, sc))
         else:
             self.tokens.append(Token(ttype, text, sl, sc))
+
+    def _raw_string(self):
+        """Stringa tra apici singoli: testo letterale, SENZA interpolazione (come in PHP).
+        Escape: solo \\' e \\\\; ogni altra \\ resta com'è (comodo per regex e JSON)."""
+        sl, sc = self.line, self.col
+        self.advance()  # apice di apertura
+        buf = []
+        while True:
+            if self.i >= len(self.src):
+                self.error("stringa non terminata")
+            c = self.advance()
+            if c == "'":
+                break
+            if c == "\\" and self.peek() in ("'", "\\") and self.peek():
+                buf.append(self.advance())
+                continue
+            buf.append(c)
+        parts = [("lit", "".join(buf))] if buf else []
+        self.tokens.append(Token(T.STRING, parts, sl, sc))
 
     def _string(self):
         sl, sc = self.line, self.col

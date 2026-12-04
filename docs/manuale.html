@@ -315,7 +315,8 @@ successiva).</p>
 dell'istruzione <code>if</code>, è un'<strong>espressione</strong> (ha un valore) e si usa ovunque serva un valore. Si annida a
 destra. (Il <code>?</code> qui non si confonde con la propagazione errori <code>espr?</code>: è ternario solo quando il valore
 che segue inizia <strong>sulla stessa riga</strong> del <code>?</code>. Così <code>x = f()?</code> a fine riga, seguito da una riga che
-comincia con un nome, resta una propagazione d'errore.)</p>
+comincia con un nome, resta una propagazione d'errore; un ternario spezzato dopo il <code>?</code> dà un errore che
+lo spiega.)</p>
 <pre><code>segno = n &gt; 0 ? &quot;positivo&quot; : n &lt; 0 ? &quot;negativo&quot; : &quot;zero&quot;
 assoluto = n &lt; 0 ? -n : n
 print(x &gt; 5 ? &quot;grande&quot; : &quot;piccolo&quot;)
@@ -583,6 +584,9 @@ quadrati = [i * i for i in range(1, 6)]       // [1, 4, 9, 16, 25]
 <pre><code>nome = &quot;Logyx&quot;
 print(&quot;Ciao da {nome}!&quot;)     // Ciao da Logyx!
 </code></pre>
+<p><strong>Stringhe tra apici singoli</strong> (<code>'...'</code>): testo <strong>letterale</strong>, senza interpolazione, come in PHP: le
+graffe restano graffe (<code>'{"anni": 36}'</code>) e le barre non vanno raddoppiate (<code>'\d{4}'</code> per le regex).
+Escape solo <code>\'</code> e <code>\\</code>; può andare a capo. Le stringhe tra virgolette <code>"..."</code> interpolano.</p>
 <p><strong>Sequenze di escape</strong>: <code>\n</code> (a capo), <code>\t</code> (tabulazione), <code>\r</code> (ritorno carrello), <code>\"</code> (virgolette),
 <code>\\</code> (barra rovesciata), <code>\{</code> e <code>\}</code> (graffe letterali, che altrimenti aprono un'interpolazione).
 Qualsiasi altro carattere dopo <code>\</code> vale sé stesso.</p>
@@ -603,8 +607,8 @@ print(s[0] + s[1]) // lo
 </thead>
 <tbody>
 <tr>
-<td><code>print(x)</code></td>
-<td>Stampa <code>x</code>. Liste <code>[a, b]</code>, mappe <code>{k: v}</code> con chiavi ordinate, insiemi <code>{a, b}</code> ordinati, tuple <code>(a, b)</code>, record <code>Nome(campo: v)</code>, enum <code>Tipo.Variante</code>: la stessa forma in <code>str(x)</code>, nell'interpolazione <code>"{x}"</code> e in tutti i backend</td>
+<td><code>print(x)</code> / <code>print(a, b, …)</code> / <code>print()</code></td>
+<td>Stampa (più argomenti separati da uno spazio; senza argomenti una riga vuota). Liste <code>[a, b]</code>, mappe <code>{k: v}</code> con chiavi ordinate, insiemi <code>{a, b}</code> ordinati, tuple <code>(a, b)</code>, record <code>Nome(campo: v)</code>, enum <code>Tipo.Variante</code>: la stessa forma in <code>str(x)</code>, nell'interpolazione <code>"{x}"</code> e in tutti i backend</td>
 </tr>
 <tr>
 <td><code>len(x)</code></td>

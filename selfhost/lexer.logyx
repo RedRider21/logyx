@@ -182,6 +182,35 @@ fn lex(src: string, file: string) -> [Tok] | error {
         sl = p.line
         sc = p.col
 
+        // --- stringa tra apici singoli: testo letterale, SENZA interpolazione ---
+        // (escape solo \' e \\; ogni altra \ resta com'è)
+        if c == "'" {
+            p = avanza(p, c)
+            buf = ""
+            chiusa = false
+            while not chiusa {
+                if p.i >= n {
+                    fail "{file}:{p.line}:{p.col}: errore lessicale: stringa non terminata"
+                }
+                d = cs[p.i]
+                p = avanza(p, d)
+                if d == "'" {
+                    chiusa = true
+                } else if d == "\\" and (cs[p.i] == "'" or cs[p.i] == "\\") {
+                    buf = buf + cs[p.i]
+                    p = avanza(p, cs[p.i])
+                } else {
+                    buf = buf + d
+                }
+            }
+            parts: [string] = []
+            if buf != "" {
+                push(parts, "L" + buf)
+            }
+            push(toks, Tok("Str", "", parts, sl, sc))
+            continue
+        }
+
         // --- stringa con interpolazione {espr} ---
         if c == "\"" {
             p = avanza(p, c)

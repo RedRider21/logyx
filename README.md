@@ -84,7 +84,8 @@ priorità sono in `ROADMAP.md`.
   `reduce`/`any`/`all`), mappe e insiemi (`has`/`get`/`keys`/`values`/`union`/`intersect`/`difference`),
   **JSON** (`to_json`/`from_json`), **date** (`now`/`format_date`), **file e cartelle**,
   **stdin/ambiente/CLI**, **processi esterni** (`run`), `exit`/`sleep`/`clock_ms`/`assert`.
-- **Letterali**: `1_000_000`, `0xFF`, `0b1010`, `0o17`, `1e21`, `2.5e-3`.
+- **Letterali**: `1_000_000`, `0xFF`, `0b1010`, `0o17`, `1e21`, `2.5e-3`; stringhe `"Ciao {nome}"` (con
+  interpolazione) e `'testo {letterale}'` (senza, comode per JSON e regex).
 - **Database SQLite**: `db_open`/`db_exec`/`db_query(…, [Record])` (righe tipizzate via record).
 - **Web lato server**: `route` + `render` (interpolazione, escaping, blocchi `{for}`/`{if}`) e `respond`
   (risposta stringa/JSON); server HTTP con `serve`/`build-server` (crate `tiny_http`).

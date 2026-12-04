@@ -785,7 +785,7 @@ class Interpreter:
                 return []
 
         g.define("exit", _exit)
-        g.define("eprint", lambda x: print(logyx_str(x), file=sys.stderr))
+        g.define("eprint", lambda *a: print(" ".join(logyx_str(x) for x in a), file=sys.stderr))
         g.define("sleep", lambda ms: time.sleep(max(ms, 0) / 1000))
         g.define("clock_ms", lambda: int((time.monotonic() - self.t0) * 1000))
         g.define("assert", _assert)

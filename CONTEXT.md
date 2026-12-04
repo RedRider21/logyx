@@ -77,6 +77,13 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **2026-12-05 — ATTRITI MINORI FATTI (blocco facilità d'uso completo):** stringhe `'...'` letterali
+> (raw_string nei lexer Rust/Python/Logyx; token Str con un solo Lit, parser invariato), `print`/
+> `eprint` con più argomenti (`print_format`/`_print_format`), errore chiaro per il ternario spezzato
+> dopo `?` (3 parser, stesso messaggio). Esempio native_stringhe2; conformance 81/81, riferimento 108.
+> **PROSSIMO:** errori sempre di Logyx (mai `rustc`) → metodi/interfacce → concorrenza → generici…
+> Cyber: quando lo dice l'utente. GitHub: chiedere prima di pubblicare (regola ufficio).
+>
 > **2026-12-04 — BLOCCO "FACILITÀ D'USO" FATTO (le 3 trappole):**
 > (1) inferenza dei parametri dagli argomenti delle chiamate (`call_site_type`; visitatore
 > `calls_in_stmts/expr` nel compilatore, `_find_calls` nel transpiler); (2) promozione int→float

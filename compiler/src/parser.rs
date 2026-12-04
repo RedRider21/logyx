@@ -488,9 +488,15 @@ impl Parser {
         if matches!(self.kind(), TokenKind::Ident(_))
             && matches!(self.kind_at(1), TokenKind::Colon)
         {
+            // `x = c ?` a capo `a : b`: non è una dichiarazione ma un ternario spezzato
+            let dopo_question =
+                self.i > 0 && matches!(self.toks[self.i - 1].kind, TokenKind::Question);
             let name = self.ident_name("nome")?;
             self.advance(); // ':'
             let ty = self.type_ref()?;
+            if dopo_question && !self.is(&TokenKind::Assign) {
+                return Err(self.error("il valore dopo '?' di un ternario va sulla stessa riga (cond ? a : b): un '?' a fine riga propaga l'errore"));
+            }
             self.expect(&TokenKind::Assign, "=")?;
             let value = self.expression()?;
             return Ok(Stmt::Decl { name, value, is_const: false, ty: Some(ty) });

@@ -356,9 +356,13 @@ class Parser:
                 return N.Destructure(names, self.expression())
         # dichiarazione tipizzata:  IDENT ':' tipo '=' espressione
         if t.type == T.IDENT and self.peek(1).type == T.COLON:
+            # `x = c ?` a capo `a : b`: non è una dichiarazione ma un ternario spezzato
+            dopo_question = self.i > 0 and self.toks[self.i - 1].type == T.QUESTION
             name = self.advance().value
             self.advance()  # ':'
             declared_type = self.type_ref()
+            if dopo_question and not self.at(T.ASSIGN):
+                self.error("il valore dopo '?' di un ternario va sulla stessa riga (cond ? a : b): un '?' a fine riga propaga l'errore")
             self.expect(T.ASSIGN)
             return N.Decl(name, self.expression(), False, declared_type)
         expr = self.expression()

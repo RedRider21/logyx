@@ -93,6 +93,10 @@ impl Lexer {
                 self.string()?;
                 continue;
             }
+            if c == '\'' {
+                self.raw_string()?;
+                continue;
+            }
             if c.is_ascii_digit() {
                 self.number()?;
                 continue;
@@ -300,6 +304,31 @@ impl Lexer {
             return false;
         }
         chars.iter().enumerate().all(|(k, ch)| self.src[self.i + k] == *ch)
+    }
+
+    /// Stringa tra apici singoli: testo letterale, SENZA interpolazione (come in PHP).
+    /// Escape: solo `\'` e `\\`; ogni altra `\` resta com'è (comodo per regex e JSON).
+    fn raw_string(&mut self) -> Result<(), LogyxError> {
+        let (sl, sc) = (self.line, self.col);
+        self.advance(); // apice di apertura
+        let mut buf = String::new();
+        loop {
+            if self.i >= self.src.len() {
+                return Err(self.err("stringa non terminata"));
+            }
+            let c = self.advance();
+            if c == '\'' {
+                break;
+            }
+            if c == '\\' && matches!(self.peek(0), '\'' | '\\') {
+                buf.push(self.advance());
+                continue;
+            }
+            buf.push(c);
+        }
+        let parts = if buf.is_empty() { Vec::new() } else { vec![StringPart::Lit(buf)] };
+        self.push(TokenKind::Str(parts), sl, sc);
+        Ok(())
     }
 
     fn string(&mut self) -> Result<(), LogyxError> {

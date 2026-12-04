@@ -578,6 +578,10 @@ fn decl_or_expr(ts: [Tok], i0: int) -> PR | error {
     if ts[i].kind == "Ident" and ts[i + 1].kind == "Colon" {
         name = ts[i].val
         r = type_ref(ts, i + 2)?
+        // `x = c ?` a capo `a : b`: non è una dichiarazione ma un ternario spezzato
+        if i > 0 and ts[i - 1].kind == "Question" and ts[r.pos].kind != "Assign" {
+            fail errm(ts[r.pos], "il valore dopo '?' di un ternario va sulla stessa riga (cond ? a : b): un '?' a fine riga propaga l'errore")
+        }
         i = r.pos + atteso(ts[r.pos], "Assign", "=")?
         v = expression(ts, i)?
         d = nS("Decl", ["name", "value", "is_const", "ty"], [nQ(name), v.node, nbool(false), qualche(r.node)])

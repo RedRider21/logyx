@@ -166,7 +166,8 @@ successiva).
 dell'istruzione `if`, è un'**espressione** (ha un valore) e si usa ovunque serva un valore. Si annida a
 destra. (Il `?` qui non si confonde con la propagazione errori `espr?`: è ternario solo quando il valore
 che segue inizia **sulla stessa riga** del `?`. Così `x = f()?` a fine riga, seguito da una riga che
-comincia con un nome, resta una propagazione d'errore.)
+comincia con un nome, resta una propagazione d'errore; un ternario spezzato dopo il `?` dà un errore che
+lo spiega.)
 
 ```
 segno = n > 0 ? "positivo" : n < 0 ? "negativo" : "zero"
@@ -475,6 +476,10 @@ nome = "Logyx"
 print("Ciao da {nome}!")     // Ciao da Logyx!
 ```
 
+**Stringhe tra apici singoli** (`'...'`): testo **letterale**, senza interpolazione, come in PHP: le
+graffe restano graffe (`'{"anni": 36}'`) e le barre non vanno raddoppiate (`'\d{4}'` per le regex).
+Escape solo `\'` e `\\`; può andare a capo. Le stringhe tra virgolette `"..."` interpolano.
+
 **Sequenze di escape**: `\n` (a capo), `\t` (tabulazione), `\r` (ritorno carrello), `\"` (virgolette),
 `\\` (barra rovesciata), `\{` e `\}` (graffe letterali, che altrimenti aprono un'interpolazione).
 Qualsiasi altro carattere dopo `\` vale sé stesso.
@@ -493,7 +498,7 @@ print(s[0] + s[1]) // lo
 
 | Funzione | Descrizione |
 | --- | --- |
-| `print(x)` | Stampa `x`. Liste `[a, b]`, mappe `{k: v}` con chiavi ordinate, insiemi `{a, b}` ordinati, tuple `(a, b)`, record `Nome(campo: v)`, enum `Tipo.Variante`: la stessa forma in `str(x)`, nell'interpolazione `"{x}"` e in tutti i backend |
+| `print(x)` / `print(a, b, …)` / `print()` | Stampa (più argomenti separati da uno spazio; senza argomenti una riga vuota). Liste `[a, b]`, mappe `{k: v}` con chiavi ordinate, insiemi `{a, b}` ordinati, tuple `(a, b)`, record `Nome(campo: v)`, enum `Tipo.Variante`: la stessa forma in `str(x)`, nell'interpolazione `"{x}"` e in tutti i backend |
 | `len(x)` | Lunghezza di lista, mappa o stringa |
 | `str(x)` | Converte in stringa |
 | `int(x)` | Converte in intero: da stringa (0 se non valido) o da float (tronca) |

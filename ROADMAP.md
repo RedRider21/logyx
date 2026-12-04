@@ -150,9 +150,9 @@ compilato — proprio ciò che fa sembrare un linguaggio poco intuitivo. Vanno r
 | ✅ `1 + 2.5`, `n * 1.5` con `n` intero | **fatto 2026-12-04**: promozione in operazioni, confronti, variabili, ritorni, argomenti, campi, liste | **promozione automatica** int → float nelle operazioni miste (come Python/JavaScript; Go la vieta, ma è una delle sue rigidità più criticate) |
 | ✅ `fn eco(x) { return x }` senza tipo | **fatto 2026-12-04**: il tipo si deduce dagli argomenti delle chiamate | **inferenza anche dalle chiamate**: il tipo del parametro si deduce dagli argomenti con cui la funzione viene chiamata |
 
-Altri attriti minori, nello stesso blocco: graffe dentro le stringhe da scrivere `\{` (proporre stringhe
-"grezze" senza interpolazione, es. per il JSON), `print` con un solo argomento (ammetterne più d'uno),
-regola del `?` "sulla stessa riga" da segnalare con un avviso chiaro quando è ambigua.
+Attriti minori, nello stesso blocco — **fatti 2026-12-05** ✅: stringhe letterali tra apici singoli
+`'...'` (niente interpolazione, comode per JSON e regex), `print`/`eprint` con più argomenti (o
+nessuno), messaggio chiaro per il ternario spezzato dopo il `?`.
 
 ### Il percorso per togliere Rust (e Python)
 
@@ -182,8 +182,8 @@ in Logyx, 87/87 a specchio).
 2. **Audit di cybersecurity** (richiesto 2026-10-25; si fa quando lo dice l'utente): memory-safety,
    panic, iniezioni in `run`/SQL/HTML, percorsi file, ricorsione profonda, hardening dei binari.
 3. **Piano verso il primo piano** (sopra), **funzionalità prima**: **facilità d'uso** ✅ (collezioni per
-   riferimento, promozione int → float, inferenza dalle chiamate; restano gli attriti minori: stringhe
-   grezze, `print` con più argomenti, avviso sul `?`) → errori sempre di Logyx → metodi e
+   riferimento, promozione int → float, inferenza dalle chiamate, stringhe `'...'`, `print` con più
+   argomenti, errore chiaro sul ternario spezzato) → errori sempre di Logyx → metodi e
    interfacce → concorrenza → generici → prestazioni (riferimenti, benchmark contro Go) → libreria
    standard → strumenti (`fmt`, `test`, LSP) → pacchetti → specifica e stabilità.
 4. **Self-hosting fasi 3+** (inferenza, generazione, poi backend proprio): conviene **dopo** le nuove

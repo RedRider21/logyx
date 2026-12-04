@@ -1918,8 +1918,8 @@ class RustTranspiler:
             arity(1, "exit(codice)")
             return f"std::process::exit(({E(args[0])}) as i32)"
         if name == "eprint":
-            arity(1, "eprint(valore)")
-            return f'eprintln!("{{}}", {self._show(args[0])})'
+            fmt, fargs = self._print_format(args)
+            return f"eprintln!({_rust_str(fmt)}{fargs})"
         if name == "sleep":
             arity(1, "sleep(millisecondi)")
             n = E(args[0])
@@ -1971,13 +1971,24 @@ class RustTranspiler:
         return f"|{', '.join(ps)}| {{ {lets}{body} }}"
 
     def print_call(self, args):
-        if len(args) != 1:
-            raise LogyxError("print nel transpiler v0 accetta un solo argomento")
-        a = args[0]
-        if isinstance(a, N.StringLit):
-            fmt, fargs = self._format(a)
-            return f"println!({_rust_str(fmt)}{fargs});"
-        return f'println!("{{}}", {self._show(a)});'
+        fmt, fargs = self._print_format(args)
+        return f"println!({_rust_str(fmt)}{fargs});"
+
+    def _print_format(self, args):
+        """Formato di print/eprint: più argomenti separati da uno spazio (come Python),
+        nessun argomento = riga vuota."""
+        fmt, fargs = "", ""
+        for i, a in enumerate(args):
+            if i > 0:
+                fmt += " "
+            if isinstance(a, N.StringLit):
+                f, fa = self._format(a)
+                fmt += f
+                fargs += fa
+            else:
+                fmt += "{}"
+                fargs += ", " + self._show(a)
+        return fmt, fargs
 
     def _show(self, e):
         """Valore come testo: gli scalari vanno diretti in `{}`, il resto (liste, mappe,

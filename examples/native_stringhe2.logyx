@@ -1,0 +1,26 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Facilità d'uso (2026-12): stringhe tra apici singoli e print con più argomenti.
+//  - 'testo' è letterale: niente interpolazione, le graffe restano graffe (comodo per
+//    JSON, regex, modelli). Escape solo \' e \; ogni altra \ resta com'è.
+//  - "testo {x}" continua a interpolare.
+//  - print(a, b, c) stampa i valori separati da uno spazio; print() una riga vuota.
+
+fn main() {
+    nome = "Ada"
+    print("Ciao {nome}")                      // Ciao Ada
+    print('Ciao {nome}')                      // Ciao {nome}
+    json = '{"nome": "Ada", "anni": 36}'
+    print(json)                               // {"nome": "Ada", "anni": 36}
+    print(len('{}'))                          // 2
+    print('l\'apostrofo e la barra \\ ')      // l'apostrofo e la barra \
+    print(matches("anno 2026", '\d{4}'))      // true: la regex non va raddoppiata
+    print('')                                 // riga vuota
+    x = 3
+    prezzo = 2.5
+    print("totale:", x * prezzo, "€")         // totale: 7.5 €
+    print("lista", [1, 2], "e mappa", {"a": 1})
+    print()
+    print("fine")
+}

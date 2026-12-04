@@ -26,7 +26,8 @@ Intero         := cifre10 | "0" ("x"|"X") cifre16 | "0" ("b"|"B") cifre2 | "0" (
                   // valore massimo 9223372036854775807 (oltre: errore lessicale)
 Float          := cifre10 "." cifre10 Esponente? | cifre10 Esponente
 Esponente      := ("e"|"E") ("+"|"-")? cifre10      // es. 1e21, 2.5e-3, 6.02E+23
-Stringa        := '"' ( carattere | "{" espressione "}" )* '"'
+Stringa        := '"' ( carattere | "{" espressione "}" )* '"'     // con interpolazione
+                | "'" carattere* "'"                           // letterale: escape solo \' e \\
 Booleano       := "true" | "false"
 Nullo          := "nil"
 ```
