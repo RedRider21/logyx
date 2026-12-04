@@ -1,0 +1,25 @@
+argomenti_pochi|'f' accetta 2 argomento/i (a, b), ricevuti 1
+argomenti_troppi|'f' accetta 1 argomento/i (a), ricevuti 2
+campo_inesistente|il record 'P' non ha il campo 'y' (campi: x)
+chiama_non_funzione|'x' non è una funzione: non si può chiamare
+confronto_tipi|operazione '<' non valida fra string e int
+enum_variante|l'enum 'C' non ha la variante 'Blu' (varianti: Rosso, Verde)
+fail_fuori|'f' può fallire: gestisci l'errore con 'match … { ok v { … } err e { … } }' oppure propagalo con '?' (es. f(…)?)
+fn_non_definita|funzione non definita: 'somma'
+for_su_numero|non si può scorrere un int con 'for': per ripetere N volte usa 'for i in range(N)'
+if_non_bool|la condizione dell'if deve essere un bool (vero/falso), trovato int
+indice_stringa_chiave|l'indice di una lista deve essere un int, trovato string
+lista_tipi_misti|gli elementi di una lista devono avere tutti lo stesso tipo: trovati int e string (per dati di tipi diversi usa un record o una tupla)
+mappa_tipo_valore|la mappa contiene valori int: non può ricevere un string
+match_ok_senza_fallibile|'match' con i rami ok/err serve per un risultato che può fallire (una funzione '-> tipo | error', to_int, to_float)
+metodo_inesistente|'len' vale per stringhe e collezioni, non per un int
+not_numero|'not' vuole un bool, trovato int
+push_tipo|la lista 'xs' contiene valori int: non si può aggiungere un string
+record_argomenti|il record 'P' ha 2 campi, forniti 1
+riassegna_altro_tipo|la variabile 'x' contiene un int: non può ricevere un string (una variabile conserva il suo tipo; usane una nuova)
+ritorno_mancante|la funzione restituisce int, ma può arrivare alla fine senza 'return' (aggiungi un 'return' finale, o un 'else' che restituisca un valore)
+ritorno_sbagliato|'f' restituisce int, ma qui restituisce un string
+somma_stringa_bool|operazione '+' non valida fra bool e int
+tipo_argomento|il parametro 'a' di 'f' è int, ma riceve un string
+upper_numero|'upper' vuole una stringa come primo argomento, trovato int
+var_non_definita|variabile non definita: 'y' (va assegnata prima di usarla, nello stesso blocco o in uno che lo contiene)

@@ -77,6 +77,19 @@ da sole, build da `main`/`docs`). Suite attuale: **32/32**.
 > **Fronte grosso in corso: self-hosting.** Fase 1 lexer ✅ + Fase 2 parser ✅ (vedi sotto). Alla fine:
 > **compilatore + interprete scritti in Logyx** (deciso/consigliato 2026-10-25).
 >
+> **2026-12-05 — ERRORI SEMPRE DI LOGYX (punto 1 del piano vs Go) FATTO:** marcatore `Stmt::Line` nel
+> parser Rust (riga per istruzione; `ast::item_without_lines` per `logyxc parse`); `locate()` in
+> func/route_fn aggiunge "riga N, in 'f'" a ogni errore del corpo. Controlli nel codegen (prudenti,
+> solo tipi noti): `visible` (nomi visibili, da `declared` a ogni Stmt::Line; lambda/comprehension/for
+> dei template aggiunti), funzioni non definite / non-funzioni, argomenti (numero, tipo via `arg_for`),
+> campi/varianti, indici, liste miste, push/assegnazione a elemento, len/funzioni di stringa, for su
+> scalare, cambio di tipo, ritorno sbagliato e mancante (`always_returns`), condizioni, not/-/~,
+> and/or, operazioni binarie (`binop_logyx`), fallibili fuori da ?/match/return (`result_ok`), '?' in
+> funzione non fallibile, match ok/err su non-fallibile. Rete: `errore_interno()` in main.rs (e
+> `_errore_interno` nel prototipo) → messaggio + `<prog>.rustc.log` (LOGYX_RUSTC=1 per vederlo).
+> Nuovo test `tests/errori.sh` (25 casi in tests/errori/, attesi.txt). Suite tutte verdi.
+> **PROSSIMO:** metodi e interfacce (punto 2 del piano). Cyber: quando lo dice l'utente.
+>
 > **2026-12-05 — ATTRITI MINORI FATTI (blocco facilità d'uso completo):** stringhe `'...'` letterali
 > (raw_string nei lexer Rust/Python/Logyx; token Str con un solo Lit, parser invariato), `print`/
 > `eprint` con più argomenti (`print_format`/`_print_format`), errore chiaro per il ternario spezzato

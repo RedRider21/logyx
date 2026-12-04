@@ -36,6 +36,14 @@ errore con indice e lunghezza; `substring`/`slice` tolleranti), errori di esecuz
 `Errore: <motivo>` con codice d'uscita 1, identici in interprete e compilato. Un errore in una route
 non ferma il server (risposta 500). Verificato da `tests/limiti.sh`.
 
+### Errori del compilatore (2026-12-05)
+
+Ogni errore è di Logyx, con riga e funzione: l'albero sintattico del compilatore porta un marcatore di
+riga per istruzione (`Stmt::Line`, invisibile in `logyxc parse`) e i controlli di nomi e tipi avvengono
+durante la generazione, dove i tipi sono già dedotti (prudenti: errore solo con tipi noti e
+incompatibili). Se `rustc` fallisse comunque: "errore interno" + dettagli in `.rustc.log`, mai il
+testo di Rust. Verificato da `tests/errori.sh`.
+
 ### Collezioni, assegnazione e numeri misti (decisi 2026-12-04, "facilità d'uso")
 
 - Le collezioni (liste, mappe, insiemi) passate a una funzione sono **quelle del chiamante** (riferimento,

@@ -1986,6 +1986,13 @@ impl Codegen {
         }
         self.cur_fn = f.name.clone();
         self.cur_line = 0;
+        if ret != "__void__" && !self.always_returns(&f.body) {
+            return Err(LogyxError::new(format!(
+                "in '{}': la funzione restituisce {ret}, ma può arrivare alla fine senza 'return' \
+                 (aggiungi un 'return' finale, o un 'else' che restituisca un valore)",
+                f.name
+            )));
+        }
         self.check_scope = true;
         let r = self.block(&f.body, &mut declared, 1);
         self.check_scope = false;
@@ -2228,6 +2235,18 @@ impl Codegen {
                 Ok(String::new())
             }
             Stmt::Return(v) => {
+                if let (Some(rt), Some(e)) = (self.cur_ret.clone(), v) {
+                    if rt != "__void__" && parse_fn_type(&rt).is_none() {
+                        if let Some(vt) = self.ty_now(e) {
+                            if !self.tipi_compatibili(&rt, &vt) {
+                                return Err(LogyxError::new(format!(
+                                    "'{}' restituisce {rt}, ma qui restituisce un {vt}",
+                                    self.cur_fn
+                                )));
+                            }
+                        }
+                    }
+                }
                 // se la funzione ritorna un valore funzione, converte lambda/nome in Rc<dyn Fn>
                 let gen = |s: &mut Self, e: &Expr| -> R<String> {
                     match &s.cur_ret {
@@ -2502,6 +2521,20 @@ impl Codegen {
                     let base = self.expr(inner)?;
                     let is_map = matches!(&**inner,
                         Expr::Ident(n) if self.kinds.get(n).map(|s| s.as_str()) == Some("map"));
+                    // il valore deve essere del tipo degli elementi della collezione
+                    let atteso = match &**inner {
+                        Expr::Ident(n) if is_map => self.map_val.get(n).map(|(_, v)| v.clone()),
+                        Expr::Ident(n) => self.list_elem.get(n).cloned(),
+                        _ => None,
+                    };
+                    if let (Some(at), Some(vt)) = (atteso, self.ty_now(value)) {
+                        if !self.tipi_compatibili(&at, &vt) {
+                            return Err(LogyxError::new(format!(
+                                "{} contiene valori {at}: non può ricevere un {vt}",
+                                if is_map { "la mappa" } else { "la lista" }
+                            )));
+                        }
+                    }
                     let val = self.arg(value)?;
                     return if is_map {
                         Ok(format!("{pad}{}.insert({}, {});", base, self.arg(index)?, val))
@@ -2518,6 +2551,17 @@ impl Codegen {
                 if let Expr::Ident(n) = target {
                     if self.ref_params.contains_key(n) {
                         return Err(param_riassegnato(n));
+                    }
+                    // una variabile conserva il suo tipo
+                    if declared.contains(n) {
+                        if let (Some(Some(vecchio)), Some(nuovo)) = (self.cur_types.get(n).cloned(), self.ty_now(value)) {
+                            if !self.tipi_compatibili(&vecchio, &nuovo) {
+                                return Err(LogyxError::new(format!(
+                                    "la variabile '{n}' contiene un {vecchio}: non può ricevere un {nuovo} \
+                                     (una variabile conserva il suo tipo; usane una nuova)"
+                                )));
+                            }
+                        }
                     }
                 }
                 let name = match target {
@@ -2601,6 +2645,13 @@ impl Codegen {
         indent: usize,
     ) -> R<String> {
         let pad = "    ".repeat(indent);
+        if let Some(t) = self.ty_now(iterable) {
+            if matches!(t.as_str(), "int" | "float" | "bool") {
+                return Err(LogyxError::new(format!(
+                    "non si può scorrere un {t} con 'for': per ripetere N volte usa 'for i in range(N)'"
+                )));
+            }
+        }
         declared.insert(var.to_string());
         // pattern della variabile di ciclo: con indice usiamo .enumerate()
         let (pat, pre) = if let Some(idx) = index {
@@ -2737,6 +2788,13 @@ impl Codegen {
                 ))
             }
         };
+        if let (Some(et), Some(vt)) = (self.list_elem.get(&name).cloned(), self.ty_now(&args[1])) {
+            if !self.tipi_compatibili(&et, &vt) {
+                return Err(LogyxError::new(format!(
+                    "la lista '{name}' contiene valori {et}: non si può aggiungere un {vt}"
+                )));
+            }
+        }
         // il valore inserito si copia (una variabile resta usabile e indipendente)
         Ok(format!("{}.push({});", name, self.arg(&args[1])?))
     }
@@ -2857,6 +2915,36 @@ impl Codegen {
             return false;
         }
         true
+    }
+
+    /// Il blocco termina sempre con `return` o `fail`, su ogni percorso?
+    fn always_returns(&self, stmts: &[Stmt]) -> bool {
+        stmts.iter().any(|s| match s {
+            Stmt::Return(_) | Stmt::Fail(_) => true,
+            Stmt::If { then_block, else_block: Some(eb), .. } => {
+                self.always_returns(then_block) && self.always_returns(eb)
+            }
+            Stmt::Match { ok_block, err_block, .. } => {
+                self.always_returns(ok_block) && self.always_returns(err_block)
+            }
+            Stmt::MatchValue { cases, else_block: Some(eb), .. } => {
+                cases.iter().all(|(_, b)| self.always_returns(b)) && self.always_returns(eb)
+            }
+            Stmt::MatchEnum { cases, else_block, .. } => {
+                cases.iter().all(|c| self.always_returns(&c.block))
+                    && match else_block {
+                        Some(eb) => self.always_returns(eb),
+                        // senza else: tutte le varianti devono essere coperte
+                        None => cases.first().map_or(false, |c0| {
+                            self.enums.values().any(|vs| {
+                                vs.iter().any(|(v, _)| *v == c0.variant)
+                                    && vs.iter().all(|(v, _)| cases.iter().any(|c| c.variant == *v))
+                            })
+                        }),
+                    }
+            }
+            _ => false,
+        })
     }
 
     /// La condizione di if/while/ternario deve essere un bool.
@@ -3194,6 +3282,14 @@ impl Codegen {
 
     /// Argomento per il parametro `i` della funzione `fname` (riferimento, promozione, copia).
     fn arg_for(&mut self, fname: &str, i: usize, a: &Expr, expected: &Option<String>) -> R<String> {
+        if let (Some(et), Some(at)) = (expected, self.ty_now(a)) {
+            if !self.tipi_compatibili(et, &at) {
+                let pn = self.param_order.get(fname).and_then(|o| o.get(i)).cloned().unwrap_or_default();
+                return Err(LogyxError::new(format!(
+                    "il parametro '{pn}' di '{fname}' è {et}, ma riceve un {at}"
+                )));
+            }
+        }
         match self.param_modes.get(fname).and_then(|m| m.get(i)).copied() {
             Some(1) => return self.arg_ref(a, false),
             Some(2) => return self.arg_ref(a, true),
@@ -3725,6 +3821,17 @@ impl Codegen {
                 }
                 let ct = self.cur_types.clone();
                 let any_float = els.iter().any(|x| self.type_of(x, &ct).as_deref() == Some("float"));
+                // tutti gli elementi dello stesso tipo (int e float insieme vanno bene)
+                let tipi: Vec<String> = els.iter().filter_map(|x| self.type_of(x, &ct)).collect();
+                for t in &tipi {
+                    let a = &tipi[0];
+                    if !(self.tipi_compatibili(a, t) || self.tipi_compatibili(t, a)) {
+                        return Err(LogyxError::new(format!(
+                            "gli elementi di una lista devono avere tutti lo stesso tipo: trovati {a} e {t} \
+                             (per dati di tipi diversi usa un record o una tupla)"
+                        )));
+                    }
+                }
                 let mut parts = Vec::new();
                 for x in els {
                     // da variabile: copia, non "muove"; con un float nella lista gli interi diventano float
@@ -3852,6 +3959,35 @@ impl Codegen {
                 "le lambda |…| … sono ammesse solo come argomento di map/filter/reduce",
             )),
             Expr::Index { target, index } => {
+                // indice di una lista (anche se il suo tipo non è ancora noto in forma esplicita)
+                if let Expr::Ident(n) = &**target {
+                    if self.kinds.get(n).map(|k| k.as_str()) == Some("list") {
+                        if let Some(it) = self.ty_now(index) {
+                            if it != "int" {
+                                return Err(LogyxError::new(format!(
+                                    "l'indice di una lista deve essere un int, trovato {it}"
+                                )));
+                            }
+                        }
+                    }
+                }
+                if let Some(t) = self.ty_now(target) {
+                    if matches!(t.as_str(), "int" | "float" | "bool") || self.records.contains_key(&t) {
+                        return Err(LogyxError::new(format!(
+                            "non si può indicizzare un {t}: le parentesi [ ] valgono per liste, mappe e stringhe"
+                        )));
+                    }
+                    let lista = t.starts_with('[') || t.starts_with("list<") || t == "string"
+                        || matches!(&**target, Expr::Ident(n) if self.kinds.get(n).map(|k| k.as_str()) == Some("list"));
+                    if let (true, Some(it)) = (lista, self.ty_now(index)) {
+                        if it != "int" {
+                            return Err(LogyxError::new(format!(
+                                "l'indice di {} deve essere un int, trovato {it}",
+                                if t == "string" { "una stringa" } else { "una lista" }
+                            )));
+                        }
+                    }
+                }
                 if let Expr::Ident(n) = &**target {
                     if self.kinds.get(n).map(|s| s.as_str()) == Some("map") {
                         // chiave assente → errore di esecuzione con la chiave
@@ -3884,12 +4020,52 @@ impl Codegen {
                         if variants.iter().any(|(v, _)| v == name) {
                             return Ok(format!("{}::{}", e, name));
                         }
+                        let nomi: Vec<&str> = variants.iter().map(|(v, _)| v.as_str()).collect();
+                        return Err(LogyxError::new(format!(
+                            "l'enum '{e}' non ha la variante '{name}' (varianti: {})",
+                            nomi.join(", ")
+                        )));
+                    }
+                }
+                if let Some(t) = self.ty_now(target) {
+                    if let Some(campi) = self.records.get(&t) {
+                        if !campi.iter().any(|(f, _)| f == name) {
+                            let nomi: Vec<&str> = campi.iter().map(|(f, _)| f.as_str()).collect();
+                            return Err(LogyxError::new(format!(
+                                "il record '{t}' non ha il campo '{name}' (campi: {})",
+                                nomi.join(", ")
+                            )));
+                        }
+                    } else if matches!(t.as_str(), "int" | "float" | "bool" | "string") || t.starts_with('[') {
+                        return Err(LogyxError::new(format!(
+                            "un {t} non ha campi: '.{name}' si usa solo sui record"
+                        )));
                     }
                 }
                 Ok(format!("{}.{}.clone()", self.expr(target)?, name))
             }
             Expr::Call { callee, args } => {
                 if let Expr::Ident(n) = &**callee {
+                    if !self.is_user_fn(n) {
+                        if let Some(t0) = args.first().and_then(|a| self.ty_now(a)) {
+                            let vuole_stringa = matches!(
+                                n.as_str(),
+                                "upper" | "lower" | "trim" | "trim_start" | "trim_end" | "split" | "replace"
+                                    | "starts_with" | "ends_with" | "substring" | "repeat" | "pad_left"
+                                    | "pad_right" | "last_index_of" | "ord" | "matches" | "to_int" | "to_float"
+                            );
+                            if vuole_stringa && t0 != "string" {
+                                return Err(LogyxError::new(format!(
+                                    "'{n}' vuole una stringa come primo argomento, trovato {t0}"
+                                )));
+                            }
+                            if n == "len" && matches!(t0.as_str(), "int" | "float" | "bool") {
+                                return Err(LogyxError::new(format!(
+                                    "'len' vale per stringhe e collezioni, non per un {t0}"
+                                )));
+                            }
+                        }
+                    }
                     if !result_ok && self.is_fallible_call(n) {
                         return Err(LogyxError::new(format!(
                             "'{n}' può fallire: gestisci l'errore con 'match … {{ ok v {{ … }} err e {{ … }} }}' \
@@ -4604,6 +4780,23 @@ impl Codegen {
                             return Ok(format!("{}({})", name, a.join(", ")));
                         }
                         let defs = self.defaults.get(name).cloned().unwrap_or_default();
+                        let obbligatori = (0..order.len())
+                            .filter(|i| defs.get(*i).map_or(true, |d| d.is_none()))
+                            .count();
+                        if args.len() > order.len() || args.len() < obbligatori {
+                            let quanti = if obbligatori == order.len() {
+                                format!("{}", order.len())
+                            } else {
+                                format!("da {} a {}", obbligatori, order.len())
+                            };
+                            return Err(LogyxError::new(format!(
+                                "'{}' accetta {} argomento/i ({}), ricevuti {}",
+                                name,
+                                quanti,
+                                order.join(", "),
+                                args.len()
+                            )));
+                        }
                         // argomenti mancanti in coda → riempiti con i valori di default
                         let mut all: Vec<Expr> = args.to_vec();
                         if all.len() < order.len() {

@@ -852,6 +852,29 @@ Esempio completo (pagina + route API): `examples/web_fetch.logyx`. Il DOM si pu�
 **WASM** (builtin `dom_*`, vedi "Compilare a WebAssembly"); compilare le isole stesse a WASM (anziché a
 JavaScript) resta previsto. ⏳
 
+## 11b. Messaggi d'errore del compilatore ✅
+
+Il compilatore controlla il programma prima di generare il codice e risponde con messaggi di Logyx,
+con la **riga** e la **funzione** in cui si trova il problema — mai con gli errori di Rust:
+
+```
+Errore: riga 4, in 'main': il parametro 'a' di 'f' è int, ma riceve un string
+Errore: riga 2, in 'main': variabile non definita: 'y' (va assegnata prima di usarla, …)
+Errore: riga 5, in 'main': il record 'P' non ha il campo 'y' (campi: x)
+Errore: in 'f': la funzione restituisce int, ma può arrivare alla fine senza 'return' (…)
+Errore: riga 6, in 'main': 'f' può fallire: gestisci l'errore con 'match …' oppure propagalo con '?'
+```
+
+Si controllano: variabili e funzioni non definite; numero e tipo degli argomenti; campi di record e
+varianti di enum inesistenti; condizioni che non sono `bool`; operazioni fra tipi incompatibili
+(`true + 1`, `"a" < 3`); `not`, `-`, `~` sul tipo sbagliato; liste e mappe con valori di tipi diversi;
+`len`/`upper`/… su valori del tipo sbagliato; `for` su un numero; una variabile che cambia tipo;
+ritorni del tipo sbagliato o mancanti; funzioni fallibili usate senza `match` o `?`.
+
+Se nonostante i controlli il codice generato non compilasse, Logyx lo segnala come **errore interno**
+(un difetto del compilatore, non del programma) e mette i dettagli tecnici in `<programma>.rustc.log`;
+con `LOGYX_RUSTC=1` si vedono anche a schermo. La batteria `tests/errori.sh` verifica 25 errori tipici.
+
 ## 12. Compilazione nativa (transpiler Rust) 🟡
 
 `build` traduce un **sottoinsieme tipizzato** in Rust, che `rustc` compila a eseguibile nativo.

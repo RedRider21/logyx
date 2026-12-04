@@ -1224,6 +1224,23 @@ route <code>respond</code>, §10) e aggiorna il DOM con il risultato.</p>
 <p>Esempio completo (pagina + route API): <code>examples/web_fetch.logyx</code>. Il DOM si può manipolare anche dal
 <strong>WASM</strong> (builtin <code>dom_*</code>, vedi "Compilare a WebAssembly"); compilare le isole stesse a WASM (anziché a
 JavaScript) resta previsto. ⏳</p>
+<h2 id="11b-messaggi-derrore-del-compilatore">11b. Messaggi d'errore del compilatore ✅</h2>
+<p>Il compilatore controlla il programma prima di generare il codice e risponde con messaggi di Logyx,
+con la <strong>riga</strong> e la <strong>funzione</strong> in cui si trova il problema — mai con gli errori di Rust:</p>
+<pre><code>Errore: riga 4, in 'main': il parametro 'a' di 'f' è int, ma riceve un string
+Errore: riga 2, in 'main': variabile non definita: 'y' (va assegnata prima di usarla, …)
+Errore: riga 5, in 'main': il record 'P' non ha il campo 'y' (campi: x)
+Errore: in 'f': la funzione restituisce int, ma può arrivare alla fine senza 'return' (…)
+Errore: riga 6, in 'main': 'f' può fallire: gestisci l'errore con 'match …' oppure propagalo con '?'
+</code></pre>
+<p>Si controllano: variabili e funzioni non definite; numero e tipo degli argomenti; campi di record e
+varianti di enum inesistenti; condizioni che non sono <code>bool</code>; operazioni fra tipi incompatibili
+(<code>true + 1</code>, <code>"a" &lt; 3</code>); <code>not</code>, <code>-</code>, <code>~</code> sul tipo sbagliato; liste e mappe con valori di tipi diversi;
+<code>len</code>/<code>upper</code>/… su valori del tipo sbagliato; <code>for</code> su un numero; una variabile che cambia tipo;
+ritorni del tipo sbagliato o mancanti; funzioni fallibili usate senza <code>match</code> o <code>?</code>.</p>
+<p>Se nonostante i controlli il codice generato non compilasse, Logyx lo segnala come <strong>errore interno</strong>
+(un difetto del compilatore, non del programma) e mette i dettagli tecnici in <code>&lt;programma&gt;.rustc.log</code>;
+con <code>LOGYX_RUSTC=1</code> si vedono anche a schermo. La batteria <code>tests/errori.sh</code> verifica 25 errori tipici.</p>
 <h2 id="12-compilazione-nativa-transpiler-rust">12. Compilazione nativa (transpiler Rust) 🟡</h2>
 <p><code>build</code> traduce un <strong>sottoinsieme tipizzato</strong> in Rust, che <code>rustc</code> compila a eseguibile nativo.</p>
 <ul>

@@ -126,7 +126,7 @@ siamo. **Priorità: prima le funzionalità**; la velocità di compilazione viene
 
 | # | Area | Go oggi | Logyx oggi | Obiettivo Logyx | Misura del traguardo |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **Errori leggibili** | messaggi chiari del compilatore | a volte trapelano errori di `rustc` | **mai** un errore di Rust: ogni errore è di Logyx, con file:riga:colonna | test: nessun output `rustc`/`error[E…]` su una batteria di programmi sbagliati |
+| 1 | ✅ **Errori leggibili** | messaggi chiari del compilatore | **fatto 2026-12-05**: ogni errore è di Logyx, con riga e funzione (nomi, tipi, argomenti, campi, ritorni, fallibilità…); se `rustc` fallisse comunque, messaggio di errore interno con i dettagli in `.rustc.log` | `tests/errori.sh`: 25/25 errori tipici con il loro messaggio, mai testo di Rust |
 | 2 | **Metodi e interfacce** | metodi su tipi + interfacce implicite | assenti | metodi sui record (`p.area()`) + interfacce/trait | esempi in suite nei tre backend |
 | 3 | **Concorrenza** | goroutine + canali, nel cuore | assente | `spawn` + canali (o `async`), sicuri per costruzione (niente data race, come Rust) | server che gestisce N richieste in parallelo; test di carico |
 | 4 | **Generici** | dal 2022 (1.18) | assenti | `fn primo<T>(xs: [T]) -> T`, contenitori generici | libreria standard scritta con i generici |
@@ -183,7 +183,7 @@ in Logyx, 87/87 a specchio).
    panic, iniezioni in `run`/SQL/HTML, percorsi file, ricorsione profonda, hardening dei binari.
 3. **Piano verso il primo piano** (sopra), **funzionalità prima**: **facilità d'uso** ✅ (collezioni per
    riferimento, promozione int → float, inferenza dalle chiamate, stringhe `'...'`, `print` con più
-   argomenti, errore chiaro sul ternario spezzato) → errori sempre di Logyx → metodi e
+   argomenti, errore chiaro sul ternario spezzato) → errori sempre di Logyx ✅ → metodi e
    interfacce → concorrenza → generici → prestazioni (riferimenti, benchmark contro Go) → libreria
    standard → strumenti (`fmt`, `test`, LSP) → pacchetti → specifica e stabilità.
 4. **Self-hosting fasi 3+** (inferenza, generazione, poi backend proprio): conviene **dopo** le nuove

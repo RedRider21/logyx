@@ -257,6 +257,10 @@
   // sig/desc possono contenere HTML (usa &lt; &gt; per < >). lang: 'logyx' (default) o 'sh'.
   var E=[
     // ======== CLI ========
+    {cat:"cli", name:"Messaggi d'errore", sig:"Errore: riga N, in 'funzione': …",
+      it:"Il compilatore controlla il programma e risponde con messaggi di Logyx con la <b>riga</b> e la <b>funzione</b>: variabili e funzioni non definite, numero e tipo degli argomenti, campi e varianti inesistenti, condizioni non bool, operazioni fra tipi incompatibili, variabili che cambiano tipo, ritorni sbagliati o mancanti, funzioni fallibili usate senza <code>match</code> o <code>?</code>. Mai errori di Rust: se il codice generato non compilasse, è un <b>errore interno</b> con i dettagli in <code>&lt;programma&gt;.rustc.log</code> (a schermo con <code>LOGYX_RUSTC=1</code>).",
+      en:"The compiler checks the program and answers with Logyx messages giving the <b>line</b> and the <b>function</b>: undefined variables and functions, number and type of arguments, missing fields and variants, non-bool conditions, operations between incompatible types, variables changing type, wrong or missing returns, fallible functions used without <code>match</code> or <code>?</code>. Never Rust errors: if the generated code did not compile, it is an <b>internal error</b> with the details in <code>&lt;program&gt;.rustc.log</code> (on screen with <code>LOGYX_RUSTC=1</code>).",
+      code:"fn f(a: int) -&gt; int { return a * 2 }\nfn main() { print(f(\"ciao\")) }\n\n// Errore: riga 2, in 'main': il parametro 'a' di 'f' è int, ma riceve un string"},
     {cat:"cli", name:"logyxc build", sig:"logyxc build &lt;file.logyx&gt; [--harden]",
       it:"Transpila il sorgente a Rust, lo compila a eseguibile nativo e lo esegue. Senza dipendenze usa <code>rustc</code> diretto; se il programma usa una crate passa in automatico a <code>cargo</code> (build ibrido).",
       en:"Transpiles the source to Rust, compiles it to a native executable and runs it. With no dependencies it uses <code>rustc</code> directly; if the program uses a crate it switches to <code>cargo</code> automatically (hybrid build).",

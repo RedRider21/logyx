@@ -1,0 +1,9 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Errore atteso (test/errori.sh): vedi attesi.txt
+record P { x: int, y: int }
+
+fn main() {
+    p = P(1)
+    print(p.x)
+}

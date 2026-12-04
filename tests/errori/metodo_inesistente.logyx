@@ -1,0 +1,6 @@
+// Copyright (C) 2026 Daniele Deplano (RedRider21)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Errore atteso (test/errori.sh): vedi attesi.txt
+fn main() {
+    print(len(5))
+}
